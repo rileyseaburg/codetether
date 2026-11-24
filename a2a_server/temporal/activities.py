@@ -634,7 +634,30 @@ async def publish_review(review_task_id: str) -> str:
     )
 
     task = await _codetether_task(review_task_id)
-    publication = await publish_forgejo_review(task)
+    metadata = task.get('metadata') or {}
+    if metadata.get('review_owner'):
+        # Native owners expose a recorded verdict; this branch never publishes.
+        publication = await publish_forgejo_review(task)
+    else:
+        from a2a_server.forgejo_inbox import execution_ownership  # noqa: PLC0415
+
+        repository = str(metadata.get('repo') or '')
+        issue = int(
+            metadata.get('issue_number') or metadata.get('pr_number') or 0
+        )
+        base = os.environ.get('FORGEJO_API_URL', '').rstrip('/')
+        if not repository or issue <= 0 or not base or (
+            str(metadata.get('forgejo_api_url') or '').rstrip('/') != base
+        ):
+            raise ValueError(
+                'Legacy review publication requires issue ownership'
+            )
+        async with execution_ownership(repository, issue, 0, base):
+            current = await _codetether_task(review_task_id)
+            if (current.get('metadata') or {}) != metadata:
+                raise ValueError('Legacy review ownership changed')
+            task = current
+            publication = await publish_forgejo_review(task)
     if publication.get('event') == 'SUPERSEDED':
         raise ApplicationError(
             'review_superseded', type='review_superseded', non_retryable=True

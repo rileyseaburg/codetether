@@ -5446,3 +5446,20 @@ finalizer effects. Replay/idempotency and finalizer message regressions pass.
 The new database test passes Ruff; the legacy activity/integration files retain
 pre-existing lint findings. Formal review publication and cancellation callbacks
 still require a separate ownership audit before active-work adoption is safe.
+
+### Fence legacy formal review publication
+
+The Temporal review-publication activity now acquires legacy issue ownership
+before calling the provider-writing review implementation. It uses the original
+issue number when present (rather than confusing the issue with its PR), requires
+the configured provider base to match the saved task, and reloads the task under
+the lock. Changed ownership metadata is rejected. Rust review owners retain the
+read-only path that returns their already-recorded publication result.
+
+Validation: 62 selected Python tests pass, including PostgreSQL assertions that
+publication holds the issue lock, changed metadata prevents publication, and a
+native ownership-transfer entry blocks publication entirely. The new test passes
+Ruff; pre-existing activity-file lint findings remain. Cancellation still needs
+migration: its native-review branch currently targets a legacy Temporal workflow
+and directly marks the task cancelled, which does not establish cancellation of
+a Rust-owned execution. Active-work adoption remains disabled pending that work.

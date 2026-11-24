@@ -594,3 +594,65 @@ def mock_checkpointed_stage(monkeypatch):
         ),
     )
     return request
+
+
+async def test_legacy_review_publication_is_fenced_and_rechecks_task(
+    db, monkeypatch
+):
+    from temporalio.exceptions import ApplicationError
+
+    from a2a_server.temporal import activities
+
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
+    monkeypatch.setenv('FORGEJO_API_URL', BASE)
+    task = {
+        'id': 'review',
+        'result': 'APPROVED',
+        'metadata': {
+            'repo': 'owner/repo',
+            'issue_number': 5863,
+            'pr_number': 99,
+            'forgejo_api_url': BASE,
+        },
+    }
+    get = AsyncMock(return_value=task)
+    monkeypatch.setattr(activities, '_codetether_task', get)
+    published = []
+
+    async def publish(current):
+        async with inbox.locked_delivery(identity) as contender:
+            assert contender is None
+        published.append(current)
+        return {'event': 'APPROVE'}
+
+    monkeypatch.setattr(
+        'a2a_server.forgejo_automation.publish_forgejo_review', publish
+    )
+    monkeypatch.setattr(
+        'a2a_server.forgejo_automation.reviewer_verdict', lambda _: 'APPROVED'
+    )
+    assert await activities.publish_review('review') == 'APPROVED'
+    assert len(published) == 1
+    published.clear()
+    get.side_effect = [
+        task,
+        {**task, 'metadata': {**task['metadata'], 'issue_number': 999}},
+    ]
+    with pytest.raises(ApplicationError):
+        await activities.publish_review('review')
+    assert published == []
+    get.side_effect = None
+    async with db.acquire() as conn:
+        await conn.execute(
+            'CREATE TABLE forgejo_legacy_transfers '
+            '(delivery_id TEXT PRIMARY KEY REFERENCES forgejo_webhook_inbox)'
+        )
+        await conn.execute(
+            'INSERT INTO forgejo_legacy_transfers VALUES ($1)', identity
+        )
+    with pytest.raises(ApplicationError) as refused:
+        await activities.publish_review('review')
+    assert refused.value.type == 'forgejo_publish_review_failed'
+    assert published == []
+    async with inbox.locked_delivery(identity) as successor:
+        assert successor is not None
