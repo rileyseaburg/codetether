@@ -108,6 +108,20 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Admit code work only after the saved preparation task/run completed.
+    pub fn code_forgejo_issue(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        now: &crate::timestamp::Timestamp,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_admission::Admitted, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_prepare_admission::admit_code(&self.database, binding, key, now, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Admit the first clone task and its durable workflow event atomically.
     pub fn prepare_forgejo_issue(
         &self,

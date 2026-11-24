@@ -22289,14 +22289,25 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"stale",expected_revision:0,event:&WorkflowEvent::Cancel}),&credential),Err(Error::Conflict));
     assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"invalid",expected_revision:2,event:&terminal}),&credential),Err(Error::Conflict));
     assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap(),updated);
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{git_branch}','\"wrong-branch\"'::jsonb) WHERE id=$1",&[Some(&prepared.task)]).unwrap();
+    assert_eq!(runtime.code_forgejo_issue(&binding,&key,&now,&credential),Err(Error::Conflict));
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{git_branch}','\"codetether/issue-6\"'::jsonb) WHERE id=$1",&[Some(&prepared.task)]).unwrap();
+    let mut checks=0;
+    assert_eq!(codetether_api::postgres::forgejo_prepare_admission::admit_code(&config,&binding,&key,&now,|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE workspace_id='issue-workspace'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,2);
+    let code=runtime.code_forgejo_issue(&binding,&key,&now,&credential).unwrap();assert!(code.created);
+    let replay=runtime.code_forgejo_issue(&binding,&key,&now,&credential).unwrap();assert!(!replay.created);assert_eq!(code.task,replay.task);assert_eq!(code.run,replay.run);
+    assert_eq!(c.query("SELECT t.agent_type,r.status,t.metadata->>'parent_task_id',(t.prompt=f.payload->>'prompt')::text FROM tasks t JOIN task_runs r ON r.task_id=t.id JOIN forgejo_task_creation f ON f.delivery_key=t.metadata->>'native_workflow_receipt' AND f.tenant_id=t.tenant_id WHERE t.id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("build".into()),Some("queued".into()),Some(prepared.task.clone()),Some("true".into())]]);
+    let running=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();assert_eq!(running.revision,3);assert_eq!(running.state.phase(),&Phase::Wait(Stage::Code));
     std::thread::scope(|scope| {
-        let first=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-a",expected_revision:2,event:&WorkflowEvent::Cancel}),&credential));
-        let second=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-b",expected_revision:2,event:&WorkflowEvent::Cancel}),&credential));
+        let first=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-a",expected_revision:3,event:&WorkflowEvent::Cancel}),&credential));
+        let second=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-b",expected_revision:3,event:&WorkflowEvent::Cancel}),&credential));
         let results=[first.join().unwrap(),second.join().unwrap()];
         assert_eq!(results.iter().filter(|r|r.is_ok()).count(),1);
         assert_eq!(results.iter().filter(|r|**r==Err(Error::Conflict)).count(),1);
     });
-    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,3);
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,4);
     // Accepted replay must be local but still authenticated and authorized.
     assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential).unwrap().id,42);
     allowed.store(false,Ordering::SeqCst);

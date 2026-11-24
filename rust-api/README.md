@@ -10638,3 +10638,15 @@ One deferred receipt does not prevent processing later receipts on the page.
 Authorization rejection halts the worker. Repeated scans recover the same
 preparation task and do not duplicate terminal events. Worker execution still
 uses the normal queued-task delivery path; no clone process runs in the API.
+
+`Runtime::code_forgejo_issue` now admits the build stage after preparation. It
+requires the parent task and run to be completed and checks their saved receipt,
+attempt, repository, clone URL/branch, work branch, and head against the immutable
+plan. The build task uses the persisted remote-creation prompt exactly, records
+the preparation task as its parent, and shares the preparation admission's
+budget, pause, cleanup, and active-work guards. Task, run, and workflow dispatch
+event commit atomically; repeated admission while waiting returns the same IDs.
+
+Automatic code-stage scheduling, code completion observation, and the optional
+similar-open-work triage prompt enrichment remain to be connected. The current
+code-admission method does not fetch fresh issue text or branch heads.

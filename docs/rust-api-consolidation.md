@@ -3650,3 +3650,24 @@ restarting to observe fixture task/run completion and advance to code. It also
 checks empty cursor continuation, preparation replay without duplicate tasks,
 provenance rejection, and journal replay/concurrency. Strict Clippy passed for
 all targets. Task execution is simulated by database status updates in this test.
+
+### Admit the native code stage
+
+Generalized the atomic direct-stage admission path to support code after
+preparation. Code admission requires the completed preparation task/run and
+validates its receipt, attempt, repository and checkout metadata against the
+saved plan. It creates a queued build run with the exact persisted creation
+prompt and parent task identity, and commits the dispatch event in the same
+transaction. Existing admission guards and replay behavior are shared.
+
+Automatic invocation, code terminal observation, triage prompt enrichment and
+later stages are still pending. This change does not yet delete the Python
+code activity.
+
+Validation: the PostgreSQL/OPA integration passed parent-branch mismatch
+rejection, late-authorization rollback without an extra task or journal event,
+queued build admission, exact saved-prompt reuse, and stable task/run replay.
+The existing worker-driven preparation and completion checks passed as well.
+An initial integration failure exposed a missing agent-type SQL parameter in
+the generalized insert; it was fixed before the passing run. Strict Clippy
+passed for all targets.
