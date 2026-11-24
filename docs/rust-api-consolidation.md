@@ -3782,3 +3782,23 @@ checks for premature preparation, late authorization rollback, exact replay,
 changed destination rejection and task identity tampering. No remote mutation
 occurs during intent preparation.
 Strict Clippy passed for all targets.
+
+### Resolve triage eligibility in the native workflow
+
+The workflow scheduler now resolves its Triage phase from the durable intent.
+An ordinary proceed verdict advances to review atomically with the workflow
+journal. Duplicate verdicts query the configured Forgejo gateway for the exact
+target issue: missing or closed targets advance to review, while an open target
+retains the pending closure intent. Provider failures defer resolution rather
+than changing its meaning. Authorization is rechecked before the lookup and
+before journal mutation; task, workspace and workflow locks are retained.
+Repeated calls after advancement do not query the provider again.
+
+Not-needed verdicts and confirmed open duplicates still await durable comment
+and closure delivery. They remain in Triage, without falsely reporting success.
+
+Validation: the scoped PostgreSQL workflow test passed. It covers an open
+duplicate retaining its closure intent, provider failure without advancement,
+late authorization revocation rolling back advancement, a closed duplicate
+advancing via the actual scheduler, and repeat resolution without provider I/O.
+Strict Clippy passed for all targets.

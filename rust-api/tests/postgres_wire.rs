@@ -22058,6 +22058,38 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{repo}','\"foreign/repo\"') WHERE id=$1",&[Some(&code.task)]).unwrap();
     assert_eq!(triage_intent::freeze(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Forbidden));
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{repo}','\"owner/repo\"') WHERE id=$1",&[Some(&code.task)]).unwrap();
+    use codetether_api::postgres::forgejo_triage_execution as triage_execution;
+    // Bind the same configured gateway again; resolution must inspect fresh
+    // evidence, never a model-supplied URL or the old discovery candidates.
+    let listener=std::net::TcpListener::bind(address).unwrap();
+    let triage_server=std::thread::spawn(move || {
+        for (status,body) in [
+            (200,r#"{"number":6,"state":"open"}"#),
+            (503,"{}"),
+            (200,r#"{"number":6,"state":"closed"}"#),
+            (200,r#"{"number":6,"state":"closed"}"#),
+        ] {
+            let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method,"GET");assert_eq!(request.target,"/api/v1/repos/owner/repo/issues/6");
+            write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    assert_eq!(triage_execution::resolve(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    let pending=triage_execution::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert!(!pending.advanced);assert_eq!(pending.closure,Some(intent));
+    assert_eq!(triage_execution::resolve(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Unavailable));
+    let mut checks=0;
+    assert_eq!(triage_execution::resolve(&config,&binding,&key,&target,|_|{checks+=1;if checks==7{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("4".into())]]);
+    let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+    assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+    triage_server.join().unwrap();
+    let resolved=triage_execution::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert!(!resolved.advanced);assert!(resolved.closure.is_none());
+    assert_eq!(resolved.snapshot.revision,5);
+    assert_eq!(resolved.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Review));
+
 
     assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap(),plan);
     assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())).unwrap(),result);

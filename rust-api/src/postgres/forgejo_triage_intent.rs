@@ -43,17 +43,29 @@ pub fn freeze(
     b: &Binding<'_>,
     key: &str,
     target: &Target<'_>,
-    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Intent, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+    let (intent, _) = freeze_on(&mut c, b, key, target, authorize)?;
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(intent)
+}
+/// Caller owns the transaction; retains workflow/task locks through resolution.
+pub(super) fn freeze_on(
+    c: &mut super::Session,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<(Intent, journal::Snapshot), Error> {
+    let snapshot = journal::advance_on(c, b, key, None, &mut authorize)?;
     if snapshot.state.phase() != &Phase::Triage {
         return Err(Error::Conflict);
     }
     let code_task = snapshot.state.parent_task();
     let attempt = snapshot.state.attempt().to_string();
-    let row = one(&mut c, "SELECT jsonb_build_object('task',to_jsonb(t),'run',to_jsonb(r)) FROM tasks t JOIN task_runs r ON r.id=t.metadata->>'workflow_run_id' WHERE t.id=$1 FOR SHARE OF t,r", &[Some(code_task)])?.ok_or(Error::Conflict)?;
+    let row = one(c, "SELECT jsonb_build_object('task',to_jsonb(t),'run',to_jsonb(r)) FROM tasks t JOIN task_runs r ON r.id=t.metadata->>'workflow_run_id' WHERE t.id=$1 FOR SHARE OF t,r", &[Some(code_task)])?.ok_or(Error::Conflict)?;
     let task = object(&row, "task")?;
     let run = object(&row, "run")?;
     let metadata = object(task, "metadata")?;
@@ -72,9 +84,9 @@ pub fn freeze(
     {
         return Err(Error::Forbidden);
     }
-    let plan=one(&mut c,"SELECT plan FROM forgejo_issue_plans WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+    let plan=one(c,"SELECT plan FROM forgejo_issue_plans WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
     let plan = Plan::from_object(&plan).map_err(|_| Error::Unavailable)?;
-    let creation=one(&mut c,"SELECT to_jsonb(t) FROM forgejo_task_creation t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+    let creation=one(c,"SELECT to_jsonb(t) FROM forgejo_task_creation t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
     let gateway = target.address.to_string();
     if plan.pull_request != 0
         || plan.repository != b.repository
@@ -85,7 +97,7 @@ pub fn freeze(
         return Err(Error::Conflict);
     }
     let saved = one(
-        &mut c,
+        c,
         "SELECT to_jsonb(t) FROM forgejo_triage_intents t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND attempt=$4::bigint",
         &[
             Some(b.tenant),
@@ -152,12 +164,11 @@ pub fn freeze(
         }
     };
     let workspace = one(
-        &mut c,
+        c,
         "SELECT to_jsonb(w) FROM workspaces w WHERE id=$1 AND tenant_id=$2 FOR SHARE",
         &[Some(b.workspace), Some(b.tenant)],
     )?
     .ok_or(Error::Forbidden)?;
     authorize(&workspace)?;
-    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
-    Ok(intent)
+    Ok((intent, snapshot))
 }

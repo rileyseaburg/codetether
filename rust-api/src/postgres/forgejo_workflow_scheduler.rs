@@ -116,6 +116,17 @@ pub fn tick(
                     )?;
                     report.advanced += u64::from(result.advanced);
                 }
+                Phase::Triage => {
+                    let result = super::forgejo_triage_execution::resolve(
+                        config,
+                        b,
+                        key,
+                        target,
+                        &mut authorize,
+                    )?;
+                    report.advanced += u64::from(result.advanced);
+                    // Closure intents remain pending until durable delivery is wired.
+                }
                 _ => (), // Later stages are not yet executable by this runner.
             }
             Ok(())
