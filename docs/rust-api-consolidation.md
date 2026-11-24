@@ -5178,3 +5178,31 @@ responses, bot/nonactionable text, closed or mismatched issues, comment binding,
 and authorization revocation. Three existing signed issue-intent tests passed,
 including tampered-body rejection. Strict all-target Rust Clippy passed. No
 third-party dependency was added.
+
+### Authorized native legacy-recovery dry run
+
+`postgres::forgejo_legacy_recovery` now reads a legacy delivery in a read-only,
+repeatable-read transaction. It authorizes the enrolled tenant workspace before
+looking up the row and again before returning. Missing legacy tables are a
+normal missing result; discovery does not create them. The record must match
+the configured repository and canonical delivery identity. Paused requests,
+existing local work, legacy inbox receipts and native issue receipts prevent
+recovery; mismatched native routing fails closed.
+
+Dry-run verification composes this snapshot with the native Forgejo reader.
+Every provider boundary repeats the database and authorization checks and
+compares the full original legacy row. Database transactions end before remote
+I/O. A changed/deleted record or newly existing work invalidates the candidate;
+local errors retain their classification. Runtime entry points pin the same
+verified service subject and OPA workspace grants as ordinary issue intake.
+
+This remains read-only. Atomic admission, explicit recovery command wiring and
+removal of the Python recovery/drain implementation remain unfinished. No old
+receipt, task or audit row is deleted by discovery or provider verification.
+
+Validation: the PostgreSQL integration test passed missing-table discovery,
+foreign-workspace and late-authorization rejection, immutable snapshot replay,
+current provider verification, row changes during provider I/O, existing local
+work, both inboxes, routing conflicts and malformed legacy identities. Discovery
+created no tasks or receipts and retained the legacy audit row. Strict all-target
+Rust Clippy passed. No third-party dependency was added.

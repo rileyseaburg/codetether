@@ -23595,3 +23595,6 @@ mod forgejo_status_inbox_tests;
 
 #[path = "support/forgejo_status_http.rs"]
 mod forgejo_status_http_tests;
+
+#[path = "support/forgejo_legacy_recovery.rs"]
+mod forgejo_legacy_recovery_tests;
