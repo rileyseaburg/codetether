@@ -1131,3 +1131,4 @@ pub mod forgejo_triage_comment;
 pub mod forgejo_triage_close;
 pub mod forgejo_finalization_status;
 pub mod forgejo_finalization_comment;
+pub mod forgejo_workflow_timer;

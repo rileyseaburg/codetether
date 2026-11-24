@@ -167,6 +167,15 @@ pub fn tick(
                     )?;
                     report.advanced += u64::from(result.advanced);
                 }
+                Phase::AwaitRetry => {
+                    let result = super::forgejo_workflow_timer::expire_retry(
+                        config,
+                        b,
+                        key,
+                        &mut authorize,
+                    )?;
+                    report.advanced += u64::from(result.advanced);
+                }
                 _ => (), // Later stages are not yet executable by this runner.
             }
             Ok(())

@@ -22060,6 +22060,23 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         let final_state=observation::cancel_pending(&config,&binding,&key,Stage::Code,&now,|_|Ok(())).unwrap();
         assert!(!final_state.advanced);assert_eq!(final_state.snapshot.revision,5);
         assert!(matches!(final_state.snapshot.state.phase(),Phase::Finalize{status:Status::Cancelled,..}));
+        use codetether_api::postgres::forgejo_workflow_timer as timer;
+        // Synthetic finalization receipt isolates retry timing from remote I/O.
+        journal::advance(&config,&binding,&key,Some(journal::Delivery{id:"finalized:1",expected_revision:5,event:&Event::Finalized}),|_|Ok(())).unwrap();
+        let waiting=timer::expire_retry(&config,&binding,&key,|_|Ok(())).unwrap();
+        assert!(!waiting.advanced);assert_eq!(waiting.snapshot.state.phase(),&Phase::AwaitRetry);
+        c.query("UPDATE forgejo_workflow_events SET received_at=NOW()-interval '168 hours 1 second' WHERE delivery_key=$1 AND event_id='finalized:1'",&[Some(&key)]).unwrap();
+        // A later cancel signal cannot restart the committed retry window.
+        journal::advance(&config,&binding,&key,Some(journal::Delivery{id:"late-cancel",expected_revision:6,event:&Event::Cancel}),|_|Ok(())).unwrap();
+        let mut checks=0;
+        assert_eq!(timer::expire_retry(&config,&binding,&key,|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+        assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("7".into())]]);
+        let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+        let expired=timer::expire_retry(&config,&binding,&key,|_|Ok(())).unwrap();
+        assert!(!expired.advanced);assert_eq!(expired.snapshot.revision,8);assert_eq!(expired.snapshot.state.phase(),&Phase::Done);
+        assert_eq!(journal::advance(&config,&binding,&key,Some(journal::Delivery{id:"too-late-retry",expected_revision:8,event:&Event::Retry}),|_|Ok(())),Err(Error::Conflict));
+
         return;
     }
 

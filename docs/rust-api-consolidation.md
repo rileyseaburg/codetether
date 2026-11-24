@@ -3945,3 +3945,22 @@ covering claimed-work deferral, late authorization rollback, scheduler-driven
 cancellation of both records and replay without a second event. The same test
 also passed with `FORGEJO_TRIAGE_CLOSE=1`, retaining the full triage-to-Done path.
 Strict Clippy passed for all targets.
+
+### Expire native retry windows from durable finalization time
+
+The scheduler now expires AwaitRetry after 168 hours, matching the seven-day
+legacy workflow window. The deadline comes from the latest committed Finalized
+event and the PostgreSQL clock; restarts and subsequent cancel signals cannot
+reset it. The timer uses the same workflow lock and authorization path as retry
+signals, then commits RetryWindowElapsed atomically. Already advanced workflows
+are no-ops, and a retry after Done is rejected by the state machine.
+
+Running-worker cancellation and review/fix execution still require native
+integration. This timer does not change their unfinished status.
+
+Validation: the PostgreSQL workflow test passed with
+`FORGEJO_CANCEL_PENDING=1`, including fresh-window no-op, an aged finalization
+receipt, a later cancel signal, late authorization rollback, scheduler-driven
+expiry, exact replay and rejection of a retry after expiry. The timer portion
+uses a synthetic Finalized event to isolate timing from remote publication.
+Strict Clippy passed for all targets.
