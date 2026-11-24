@@ -1,4 +1,4 @@
-"""Temporal client helpers for Forgejo workflow start and signals."""
+"""Temporal client helpers for Forgejo workflow start and handles."""
 
 from __future__ import annotations
 
@@ -11,11 +11,7 @@ from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from .config import get_temporal_client, temporal_settings
-from .models import (
-    ForgejoAgentWorkflowInput,
-    ForgejoControlSignal,
-    ForgejoTaskTerminalSignal,
-)
+from .models import ForgejoAgentWorkflowInput
 from .workflows import ForgejoAgentWorkflow
 
 
@@ -49,47 +45,3 @@ async def start_forgejo_workflow(
 async def workflow_handle(forgejo_task_id: int) -> WorkflowHandle:
     client = await get_temporal_client()
     return client.get_workflow_handle(forgejo_workflow_id(forgejo_task_id))
-
-
-async def signal_task_terminal(
-    forgejo_task_id: int,
-    signal: ForgejoTaskTerminalSignal,
-) -> None:
-    """Signal one terminal CodeTether task projection into its workflow."""
-    handle = await workflow_handle(forgejo_task_id)
-    await handle.signal(ForgejoAgentWorkflow.task_terminal, signal)
-
-
-async def signal_control(
-    signal: ForgejoControlSignal,
-) -> None:
-    """Signal a signed native Forgejo cancel/retry request."""
-    handle = await workflow_handle(signal.forgejo_task_id)
-    if signal.action == 'retry':
-        from a2a_server import forgejo_inbox as inbox  # noqa: PLC0415
-
-        pool = await inbox.pool()
-        async with pool.acquire() as conn:
-            await inbox.ensure_schema(conn)
-            receipt = await conn.fetchrow(
-                """
-                SELECT context, api_base FROM forgejo_webhook_inbox
-                WHERE native_task_id = $1
-                ORDER BY received_at DESC LIMIT 1
-            """,
-                signal.forgejo_task_id,
-            )
-        if receipt:
-            ctx = inbox.decode(receipt['context'])
-            async with inbox.execution_ownership(
-                ctx['repo'],
-                ctx['number'],
-                signal.forgejo_task_id,
-                receipt['api_base'],
-                attempt=2,
-            ):
-                await handle.signal(ForgejoAgentWorkflow.control, signal)
-            return
-        # Legacy tasks are also checked at stage creation, once their issue
-        # identifiers are available. This closes the signal-to-activity race.
-    await handle.signal(ForgejoAgentWorkflow.control, signal)

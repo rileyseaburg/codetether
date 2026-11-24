@@ -1101,3 +1101,5 @@ pub mod rule_event_worker;
 pub mod github_host;
 
 pub mod forgejo_controls;
+
+pub mod forgejo_control_http;

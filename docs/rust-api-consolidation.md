@@ -3251,3 +3251,28 @@ intake, newer work, competing locks, an uncertain HTTP response followed by an
 identical retry, and authorized local receipt replay. The HTTP stub verified
 that the issue lock remained held during both requests. Strict Clippy passed
 across all targets. No live service mutation was performed.
+
+## Activate native Forgejo control endpoint and retire Python handler
+
+Mounted `POST /v1/webhooks/forgejo/agent-control` in the Rust runtime. Signature
+verification and repository/tenant enrollment use the webhook configuration;
+explicit task/run bindings and the service credential use publication
+configuration. Missing and ambiguous bindings fail closed. Each operation
+verifies the configured service identity, pins its subject and tenant, and
+rechecks OPA `tasks:write`. Incoming bearer credentials and attribution text
+cannot become the executing identity. Retry checks the existing issue pause
+setting before dispatch; cancel remains available while paused.
+
+Removed the Python HTTP handler, its control-signal helper and the uncalled
+terminal-signal helper. Kept workflow handles required by remaining projection
+code and preserved the Python inbox ownership regression. Removed only tests
+specific to the retired Python control path. Existing tasks require explicit
+configuration and intake evidence; there is no automatic legacy fallback.
+
+Validation passed: native route tests for configured identity/destination,
+signature/expiry, enrollment, ambiguity and error mapping; disposable-PostgreSQL
+control dispatch/locking/retry integration; strict Clippy across all targets;
+61 remaining Python webhook, projection and Temporal tests; and imports of the
+remaining server/client/projection modules. The route test uses a dispatch stub;
+the PostgreSQL dispatch test uses a local Temporal HTTP stub. A live deployment
+and the remaining Python workflow migration are not claimed complete.

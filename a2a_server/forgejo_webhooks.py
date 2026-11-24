@@ -586,42 +586,6 @@ async def _handle_status_event(
     }
 
 
-@forgejo_webhook_router.post('/v1/webhooks/forgejo/agent-control')
-async def handle_forgejo_agent_control(request: Request) -> dict[str, Any]:
-    """Verify and signal a native Forgejo cancel/retry control."""
-    import json
-    import time
-
-    body = await request.body()
-    verify_forgejo_signature(_signature(request), body)
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise HTTPException(400, 'Invalid Forgejo control JSON') from exc
-    issued_at = int(payload.get('issued_at') or 0)
-    if not issued_at or abs(int(time.time()) - issued_at) > 300:
-        raise HTTPException(401, 'Expired Forgejo agent control')
-    action = str(payload.get('action') or '')
-    if action not in {'cancel', 'retry'}:
-        raise HTTPException(422, 'Unsupported Forgejo agent control')
-    forgejo_task_id = int(payload.get('task_id') or 0)
-    if not forgejo_task_id:
-        raise HTTPException(422, 'Forgejo task ID is required')
-
-    from a2a_server.temporal.client import signal_control
-    from a2a_server.temporal.models import ForgejoControlSignal
-
-    await signal_control(
-        ForgejoControlSignal(
-            action=action,
-            forgejo_task_id=forgejo_task_id,
-            requested_by=str(payload.get('requested_by') or ''),
-            request_id=str(payload.get('request_id') or ''),
-        )
-    )
-    return {'accepted': True, 'task_id': forgejo_task_id, 'action': action}
-
-
 @forgejo_webhook_router.post('/v1/webhooks/forgejo')
 async def handle_forgejo_webhook(request: Request) -> dict[str, Any]:
     """Authenticate and process a Forgejo issue-comment delivery."""

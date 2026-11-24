@@ -374,9 +374,7 @@ async def test_raw_webhook_secrets_do_not_enter_receipt(db):
     assert secret not in str((await stored(db, identity))['context'])
 
 
-async def test_native_retry_cannot_resume_over_successor_receipt(
-    db, monkeypatch
-):
+async def test_native_retry_cannot_resume_over_successor_receipt(db):
     from fastapi import HTTPException
 
     first = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
@@ -392,22 +390,6 @@ async def test_native_retry_cannot_resume_over_successor_receipt(
         ):
             raise AssertionError('superseded retry must not execute')
     assert refused.value.status_code == 409
-    from a2a_server.temporal import client
-    from a2a_server.temporal.models import ForgejoControlSignal
-
-    handle = AsyncMock()
-    monkeypatch.setattr(
-        client, 'workflow_handle', AsyncMock(return_value=handle)
-    )
-    with pytest.raises(HTTPException):
-        await client.signal_control(
-            ForgejoControlSignal(action='retry', forgejo_task_id=42)
-        )
-    handle.signal.assert_not_awaited()
-    await client.signal_control(
-        ForgejoControlSignal(action='cancel', forgejo_task_id=42)
-    )
-    handle.signal.assert_awaited_once()
     # Followup comments do not abort ordinary stages of the initial attempt.
     async with (
         inbox.execution_ownership('owner/repo', 5863, 42, BASE, attempt=1),

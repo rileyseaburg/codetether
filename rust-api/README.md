@@ -10313,11 +10313,17 @@ the destination and Temporal deduplication envelope. Authorization runs immediat
 before the single HTTP attempt. Uncertain responses remain uncertain and are not
 automatically retried.
 
-This is a transport primitive, not an activated public control route. The Python
-`/v1/webhooks/forgejo/agent-control` endpoint remains until its replacement durably
-stores requests, verifies the signed delivery, resolves tenant authority, and
-checks that retry still owns the issue execution. Callers must retain the exact
-request ID, run ID and payload when retrying an uncertain send.
+The native `POST /v1/webhooks/forgejo/agent-control` route uses this transport.
+The Python handler has been removed. Configure `CODETETHER_FORGEJO_WEBHOOK_FILE`
+for signature verification and repository/tenant enrollment, plus
+`CODETETHER_FORGEJO_PUBLICATION_FILE` for the service credential and a unique
+`bindings` entry for each remote task, including its `temporal` destination and
+pinned `run_id`. Unenrolled tasks and ambiguous remote-task bindings fail closed.
+The service identity must authenticate for the configured tenant and pass OPA
+`tasks:write` for the stored task. Incoming bearer credentials and `requested_by`
+do not choose the executing identity. Retry honors `FORGEJO_AUTOMATION_PAUSED_PRS`;
+cancel remains available for paused issues. Callers must retain the exact request
+ID, run ID and signed payload when retrying an uncertain send.
 
 `forgejo::control::verify` now authenticates the incoming control request without
 performing I/O. It reuses PR webhook HMAC verification (including Forgejo/Gitea
@@ -10341,9 +10347,9 @@ workflow run. Conflicting reuse is rejected, and concurrent admission is
 serialized. A server-generated Temporal request UUID prevents collisions
 between different tenants using the same inbound request ID.
 
-An admission receipt does not mean a signal was sent. Dispatch, fresh retry
-execution ownership checks, and the public route remain to be connected. Pending
-rows contain no authentication tokens. The signed request ID in the stored
+An admission receipt does not mean a signal was sent. The HTTP route reports
+success only after dispatch returns an accepted receipt. Pending rows contain
+no authentication tokens. The signed request ID in the stored
 intent is inbound provenance; the receipt's UUID is the ID to use for Temporal
 transport and any retry of that transport.
 
@@ -10354,4 +10360,6 @@ lock through the HTTP attempt and receipt commit. Both task provenance and calle
 authorization are rechecked. Missing intake evidence blocks dispatch, including
 for legacy tasks. Unknown HTTP outcomes retain the pending server-generated UUID;
 accepted receipts replay locally with current authorization. The public control
-route still needs configuration/identity wiring before Python can be removed.
+route returns 409 for ownership or intent conflicts and 503 for uncertain delivery;
+it never reports an uncertain send as accepted. Legacy tasks need explicit
+configuration and durable intake evidence before controls can be dispatched.

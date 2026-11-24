@@ -161,6 +161,16 @@ pub fn deliver(
         .ok_or(Error::Conflict)?
         .parse::<u64>()
         .map_err(|_| Error::Conflict)?;
+    let check_pause = || {
+        if matches!(control.signal().action, temporal::ControlAction::Retry)
+            && super::forgejo_recovery_runtime::paused(d.repository, issue)
+        {
+            Err(Error::Forbidden)
+        } else {
+            Ok(())
+        }
+    };
+    check_pause()?;
     super::forgejo_execution_ownership::acquire(
         &mut c,
         &super::forgejo_execution_ownership::Scope {
@@ -190,7 +200,7 @@ pub fn deliver(
             &receipt.temporal_request_id,
             &control.signal(),
             || {
-                authorize(&task).map_err(|e| {
+                check_pause().and_then(|()| authorize(&task)).map_err(|e| {
                     denied = Some(e);
                     temporal::Error::Forbidden
                 })

@@ -200,6 +200,9 @@ impl<A: Authenticate> Runtime<A> {
         if path == super::github_webhook::PATH {
             return Some(super::github_webhook::from_env(self, request));
         }
+        if path == crate::forgejo::control::PATH {
+            return Some(super::forgejo_control_http::from_env(self, request));
+        }
         if path == super::forgejo_webhook::PATH {
             return Some(super::forgejo_webhook::from_env(self, request));
         }

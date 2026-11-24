@@ -48,7 +48,7 @@ fn meta(row: &Object) -> Result<&Object, Error> {
         _ => Err(Error::Invalid),
     }
 }
-fn paused(repo: &str, number: u64) -> bool {
+pub(super) fn paused(repo: &str, number: u64) -> bool {
     let key = format!("{repo}#{number}");
     std::env::var("FORGEJO_AUTOMATION_PAUSED_PRS")
         .unwrap_or_default()
