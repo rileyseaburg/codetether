@@ -22296,18 +22296,29 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(codetether_api::postgres::forgejo_prepare_admission::admit_code(&config,&binding,&key,&now,|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
     assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE workspace_id='issue-workspace'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,2);
-    let code=runtime.code_forgejo_issue(&binding,&key,&now,&credential).unwrap();assert!(code.created);
+    let scheduled=runtime.tick_forgejo_issue_workflows(&binding,None,&now,&credential).unwrap();assert_eq!(scheduled.coded,1);assert!(scheduled.deferred.is_empty());
+    let code=runtime.code_forgejo_issue(&binding,&key,&now,&credential).unwrap();assert!(!code.created);
     let replay=runtime.code_forgejo_issue(&binding,&key,&now,&credential).unwrap();assert!(!replay.created);assert_eq!(code.task,replay.task);assert_eq!(code.run,replay.run);
     assert_eq!(c.query("SELECT t.agent_type,r.status,t.metadata->>'parent_task_id',(t.prompt=f.payload->>'prompt')::text FROM tasks t JOIN task_runs r ON r.task_id=t.id JOIN forgejo_task_creation f ON f.delivery_key=t.metadata->>'native_workflow_receipt' AND f.tenant_id=t.tenant_id WHERE t.id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("build".into()),Some("queued".into()),Some(prepared.task.clone()),Some("true".into())]]);
     let running=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();assert_eq!(running.revision,3);assert_eq!(running.state.phase(),&Phase::Wait(Stage::Code));
+    assert!(!runtime.observe_forgejo_code(&binding,&key,&credential).unwrap().advanced);
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{parent_task_id}','\"wrong-parent\"'::jsonb) WHERE id=$1",&[Some(&code.task)]).unwrap();
+    assert_eq!(runtime.observe_forgejo_code(&binding,&key,&credential),Err(Error::Forbidden));
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{parent_task_id}',to_jsonb($2::text)),status='completed' WHERE id=$1",&[Some(&code.task),Some(&prepared.task)]).unwrap();
+    assert_eq!(runtime.observe_forgejo_code(&binding,&key,&credential),Err(Error::Conflict));
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&code.run)]).unwrap();
+    let completed=runtime.tick_forgejo_issue_workflows(&binding,None,&now,&credential).unwrap();assert_eq!(completed.advanced,1);assert!(completed.deferred.is_empty());
+    let review=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();assert_eq!(review.revision,4);assert_eq!(review.state.phase(),&Phase::Dispatch(Stage::Review));
+    assert!(!runtime.observe_forgejo_code(&binding,&key,&credential).unwrap().advanced);
+    assert_eq!(runtime.tick_forgejo_issue_workflows(&binding,None,&now,&credential).unwrap().advanced,0);
     std::thread::scope(|scope| {
-        let first=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-a",expected_revision:3,event:&WorkflowEvent::Cancel}),&credential));
-        let second=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-b",expected_revision:3,event:&WorkflowEvent::Cancel}),&credential));
+        let first=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-a",expected_revision:4,event:&WorkflowEvent::Cancel}),&credential));
+        let second=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-b",expected_revision:4,event:&WorkflowEvent::Cancel}),&credential));
         let results=[first.join().unwrap(),second.join().unwrap()];
         assert_eq!(results.iter().filter(|r|r.is_ok()).count(),1);
         assert_eq!(results.iter().filter(|r|**r==Err(Error::Conflict)).count(),1);
     });
-    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,4);
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,5);
     // Accepted replay must be local but still authenticated and authorized.
     assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential).unwrap().id,42);
     allowed.store(false,Ordering::SeqCst);

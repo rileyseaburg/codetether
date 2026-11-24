@@ -95,6 +95,19 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Observe the admitted code task/run and commit its terminal event.
+    pub fn observe_forgejo_code(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_observation::Observed, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_prepare_observation::observe_code(&self.database, binding, key, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Observe the admitted preparation task/run and commit its terminal event.
     pub fn observe_forgejo_preparation(
         &self,

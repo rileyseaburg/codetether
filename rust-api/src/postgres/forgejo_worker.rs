@@ -199,7 +199,7 @@ impl Worker {
                         match host.tick_forgejo_issue_workflows(&binding,cursor.as_deref(),&now,&request) {
                             Ok(report)=>{
                                 *cursor=report.next;
-                                if report.prepared>0 || report.advanced>0 {eprintln!("Forgejo workflows: {} preparations admitted, {} completed",report.prepared,report.advanced);}
+                                if report.prepared>0 || report.coded>0 || report.advanced>0 {eprintln!("Forgejo workflows: {} preparations and {} code tasks admitted, {} stages completed",report.prepared,report.coded,report.advanced);}
                                 for (_,error) in report.deferred {eprintln!("Forgejo workflow tick deferred: {error:?}");}
                             }
                             Err(IssueError::Forbidden)=>{eprintln!("Forgejo workflow worker halted: authorization rejected");return;}

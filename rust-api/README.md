@@ -10647,6 +10647,14 @@ the preparation task as its parent, and shares the preparation admission's
 budget, pause, cleanup, and active-work guards. Task, run, and workflow dispatch
 event commit atomically; repeated admission while waiting returns the same IDs.
 
-Automatic code-stage scheduling, code completion observation, and the optional
-similar-open-work triage prompt enrichment remain to be connected. The current
+Code-stage scheduling and completion observation are connected below. Optional
+similar-open-work triage prompt enrichment remains to be connected. The current
 code-admission method does not fetch fresh issue text or branch heads.
+
+The background workflow scheduler now admits code tasks and observes their
+completion as well as preparation. `Runtime::observe_forgejo_code` checks the
+same task/run ownership and terminal-state invariants as preparation, plus the
+saved preparation-parent link. Successful code completion advances the durable
+state to issue triage or PR review as appropriate; neither of those later
+activities is executable by this scheduler yet. The report distinguishes
+preparation admissions, code admissions, and completed-stage observations.

@@ -15,6 +15,7 @@ use crate::{
 pub struct Report {
     pub next: Option<String>,
     pub prepared: u64,
+    pub coded: u64,
     pub advanced: u64,
     pub deferred: Vec<(String, Error)>,
 }
@@ -84,6 +85,28 @@ pub fn tick(
                     ..
                 } => {
                     let result = super::forgejo_prepare_observation::observe(
+                        config,
+                        b,
+                        key,
+                        &mut authorize,
+                    )?;
+                    report.advanced += u64::from(result.advanced);
+                }
+                Phase::Dispatch(Stage::Code) => {
+                    let result = super::forgejo_prepare_admission::admit_code(
+                        config,
+                        b,
+                        key,
+                        now,
+                        &mut authorize,
+                    )?;
+                    report.coded += u64::from(result.created);
+                }
+                Phase::Wait(Stage::Code)
+                | Phase::Cancel {
+                    stage: Stage::Code, ..
+                } => {
+                    let result = super::forgejo_prepare_observation::observe_code(
                         config,
                         b,
                         key,

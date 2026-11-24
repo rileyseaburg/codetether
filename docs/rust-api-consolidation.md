@@ -3671,3 +3671,22 @@ The existing worker-driven preparation and completion checks passed as well.
 An initial integration failure exposed a missing agent-type SQL parameter in
 the generalized insert; it was fixed before the passing run. Strict Clippy
 passed for all targets.
+
+### Schedule code and observe its completion
+
+Extended the direct-stage observer to code with stage-specific task type,
+event identity and parent-link validation. The existing background scheduler
+now handles code admission and terminal observation, preserving the same
+transactional journal and replay checks as preparation. A successful result
+moves to the workflow's triage or review phase.
+
+The triage/review activities, later fix stages, cancellation execution and
+deadline scheduling remain unfinished. Worker execution is still through the
+normal queued-task path, not an in-process code runner.
+
+Validation: PostgreSQL/OPA integration passed scheduled code admission,
+pending-state observation, changed-parent rejection, terminal task/run mismatch
+rejection, scheduled advancement to review, and repeated-observation no-op.
+Existing preparation, rollback, replay and concurrent-journal checks also
+passed. Strict Clippy passed for all targets. The test simulates worker results
+through task/run status updates; it does not claim live checkout/build execution.

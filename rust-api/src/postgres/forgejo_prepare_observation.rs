@@ -1,4 +1,4 @@
-//! Advance preparation from authoritative task/run state, never caller status.
+//! Advance direct stages from authoritative task/run state, never caller status.
 use super::{
     Transaction,
     execution_claim::{Error, command, one, text},
@@ -25,19 +25,36 @@ pub fn observe(
     config: &Config,
     b: &Binding<'_>,
     key: &str,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    observe_stage(config, b, key, Stage::Prepare, authorize)
+}
+pub fn observe_code(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    observe_stage(config, b, key, Stage::Code, authorize)
+}
+fn observe_stage(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    stage: Stage,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Observed, Error> {
+    let (stage_name, agent_type) = match stage {
+        Stage::Prepare => ("prepare", "clone_repo"),
+        Stage::Code => ("code", "build"),
+        _ => return Err(Error::Invalid),
+    };
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     let mut snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
-    let waiting = matches!(snapshot.state.phase(), Phase::Wait(Stage::Prepare));
-    let cancelling = matches!(
-        snapshot.state.phase(),
-        Phase::Cancel {
-            stage: Stage::Prepare,
-            ..
-        }
-    );
+    let waiting = matches!(snapshot.state.phase(),Phase::Wait(current) if *current==stage);
+    let cancelling =
+        matches!(snapshot.state.phase(),Phase::Cancel{stage:current,..} if *current==stage);
     if !waiting && !cancelling {
         command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
         return Ok(Observed {
@@ -57,9 +74,11 @@ pub fn observe(
         || text(metadata, "source")? != Some("forgejo-webhook")
         || text(metadata, "repo")? != Some(b.repository)
         || text(metadata, "native_workflow_receipt")? != Some(key)
-        || text(metadata, "workflow_stage")? != Some("prepare")
+        || text(metadata, "workflow_stage")? != Some(stage_name)
         || metadata.get("workflow_attempt") != Some(&u64::from(snapshot.state.attempt()).into())
-        || text(task, "agent_type")? != Some("clone_repo")
+        || text(task, "agent_type")? != Some(agent_type)
+        || (stage == Stage::Code
+            && text(metadata, "parent_task_id")? != Some(snapshot.state.parent_task()))
     {
         return Err(Error::Forbidden);
     }
@@ -96,7 +115,7 @@ pub fn observe(
             b,
             key,
             Some(Delivery {
-                id: &format!("prepare-terminal:{}", snapshot.state.attempt()),
+                id: &format!("{stage_name}-terminal:{}", snapshot.state.attempt()),
                 expected_revision: snapshot.revision,
                 event: &event,
             }),
