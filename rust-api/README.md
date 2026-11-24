@@ -9073,8 +9073,11 @@ is persisted in task metadata or the PAT store, and each request uses a fresh
 session. Configured App delivery failures do not fall back to a PAT. Unbound
 workspaces continue using the scoped PAT/OAuth store.
 
-Configuration is loaded per request. The Python credential path remains until
-legacy-record import and final client cutover are complete. Tests use a known RSA
+Configuration is loaded per request. Credential delivery is native; the remaining
+Python webhook helpers only write legacy records for explicit import as described
+below. The unused Python `GitAuthConfig` and `GitHubAppAuth` models have been
+removed. PAT/OAuth material belongs in the scoped Vault store; App installation
+bindings belong in this operator configuration. Tests use a known RSA
 fixture and local fake gateways to cover the combined signing/exchange path,
 invalid signatures, revoked authorization, and wrong repository/tenant bindings;
 they do not call a production GitHub installation.

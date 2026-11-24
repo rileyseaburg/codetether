@@ -5643,3 +5643,21 @@ passes against disposable PostgreSQL (206.56 seconds), alongside three queue
 unit tests, two routing-selection tests and strict native Clippy. A mocked
 Python pool startup/reuse check passes after removing singleton initialization.
 This does not establish deployed authentication or complete application cutover.
+
+### Retire unused Python Git credential models
+
+Removed `git_auth_models.py`: neither `GitAuthConfig` nor `GitHubAppAuth` had
+remaining application, script, or test callers. Native PAT/OAuth storage uses
+tenant/workspace-bound Vault records and exact HTTPS remote checks. GitHub App
+installation bindings use the native operator configuration and signed,
+repository-scoped token exchange. These are separate credential paths, rather
+than interchangeable variants of an unvalidated workspace payload.
+
+The native README now reflects the already-retired Python credential endpoint.
+The remaining Python webhook credential writer is still required and retained;
+this change does not migrate or delete existing Vault records.
+
+Validation: the real, isolated Vault integration test passes, including scoped
+Git token storage and explicit legacy imports. All three native GitHub workspace
+credential tests pass, covering signed exchange, revoked authorization and exact
+workspace/repository enrollment. No production credentials or services were used.
