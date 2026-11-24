@@ -22439,21 +22439,30 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
             c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('owner-child',$1,$2,'Review','Review','running',jsonb_build_object('source','forgejo-webhook','workflow_stage','review_chunk','review_owner_id',$3::text,'review_attempt',1,'repo',$4::text,'pr_number',7,'pr_head_sha',$5::text))",&[Some(binding.tenant),Some(binding.workspace),Some(&owner.task_id),Some(binding.repository),Some(&selected.head_sha)]).unwrap();
             c.query("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at) VALUES('owner-child-run','owner-child',$1,'running','worker',NOW()+interval '1 hour')",&[Some(binding.tenant)]).unwrap();
             c.query("INSERT INTO forgejo_review_chunk_admissions(tenant_id,owner_task_id,attempt,chunk_index,task_id,run_id,request) VALUES($1,$2,1,1,'owner-child','owner-child-run','{}')",&[Some(binding.tenant),Some(&owner.task_id)]).unwrap();
+            let finished=std::env::var_os("FORGEJO_OWNER_CANCEL_FINISHED").is_some();
+            if finished {c.query("UPDATE tasks SET status='completed',result='Preserve completed review' WHERE id=$1",&[Some(&owner.task_id)]).unwrap();}
+            let owner_before=c.query("SELECT status,result,metadata::text FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows;
             journal::advance(&config,&binding,&key,Some(journal::Delivery{id:"owner-cancel-test",expected_revision:6,event:&Event::Cancel}),|_|Ok(())).unwrap();
             assert!(matches!(cancellation::cancel(&config,&binding,&key,&now,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
             assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='owner-child-run'",&[]).unwrap().rows,vec![vec![Some("running".into()),Some("worker".into())]]);
             c.query("UPDATE tasks SET status='pending' WHERE id='owner-child'",&[]).unwrap();
             c.query("UPDATE task_runs SET status='queued',lease_owner=NULL,lease_expires_at=NULL WHERE id='owner-child-run'",&[]).unwrap();
+            if finished {
+                assert!(matches!(cancellation::cancel(&config,&binding,&key,&now,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+                c.query("UPDATE tasks SET status='completed' WHERE id='owner-child'",&[]).unwrap();
+                c.query("UPDATE task_runs SET status='completed' WHERE id='owner-child-run'",&[]).unwrap();
+            }
             let mut calls=0;
             assert!(matches!(cancellation::cancel(&config,&binding,&key,&now,|_|{calls+=1;if calls==4{Err(Error::Forbidden)}else{Ok(())}},|_|Ok(())),Err(Error::Forbidden)));
-            assert_eq!(c.query("SELECT status FROM tasks WHERE id='owner-child'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
-            assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows,vec![vec![Some("working".into())]]);
+            assert_eq!(c.query("SELECT status FROM tasks WHERE id='owner-child'",&[]).unwrap().rows,vec![vec![Some(if finished {"completed"}else{"pending"}.into())]]);
+            assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows,vec![vec![Some(if finished {"completed"}else{"working"}.into())]]);
             assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("7".into())]]);
             let cancelled=cancellation::cancel(&config,&binding,&key,&now,|_|Ok(()),|_|Ok(())).unwrap();
             assert!(cancelled.advanced);assert_eq!(cancelled.snapshot.revision,8);
             assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status:Status::Cancelled,..}));
-            assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='owner-child-run'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),None]]);
+            assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='owner-child-run'",&[]).unwrap().rows,vec![vec![Some(if finished {"completed"}else{"cancelled"}.into()),None]]);
             assert!(!cancellation::cancel(&config,&binding,&key,&now,|_|Ok(()),|_|Ok(())).unwrap().advanced);
+            if finished {assert_eq!(c.query("SELECT status,result,metadata::text FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows,owner_before);}
             return;
         }
         assert_eq!(c.query("SELECT metadata::text FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows,original);

@@ -73,15 +73,18 @@ fn cancel_on(
     let Some(Value::Object(meta)) = owner.get("metadata") else {
         return Err(Error::Invalid);
     };
+    let terminal_owner =
+        unclaimed_only && matches!(text(&owner, "status")?, Some("completed" | "failed"));
     if attempt == 0
         || match meta.get("review_attempt") {
             Some(value) => value != &attempt.into(),
             None => attempt != 1,
         }
-        || !matches!(
-            text(&owner, "status")?,
-            Some("working" | "pending" | "running" | "cancelled")
-        )
+        || (!terminal_owner
+            && !matches!(
+                text(&owner, "status")?,
+                Some("working" | "pending" | "running" | "cancelled")
+            ))
     {
         return Err(Error::Conflict);
     }
@@ -139,6 +142,9 @@ fn cancel_on(
             }
             let task_status = text(&task, "status")?.ok_or(Error::Conflict)?;
             let run_status = text(&runs[0], "status")?.ok_or(Error::Conflict)?;
+            if terminal_owner && !matches!(task_status, "completed" | "failed" | "cancelled") {
+                return Err(Error::Conflict);
+            }
             if matches!(task_status, "completed" | "failed" | "cancelled") {
                 if run_status != task_status {
                     return Err(Error::Conflict);
@@ -151,7 +157,7 @@ fn cancel_on(
                 return Err(Error::Conflict);
             }
         }
-        if matches!(text(&task, "status")?, Some("completed" | "failed")) {
+        if terminal_owner || matches!(text(&task, "status")?, Some("completed" | "failed")) {
             authorized.push(task);
             continue;
         }
@@ -185,6 +191,16 @@ fn cancel_on(
         super::decision_audit::settle_task(c, scope.tenant, id)?;
         changed.push(AgentTask::from_row(&updated, now).map_err(|_| Error::Invalid)?);
         authorized.push(updated);
+    }
+    // A finished owner is shared evidence. Once all its admitted runs are
+    // terminal, cancellation may detach the waiting workflow without changing
+    // that evidence or converting successful work to cancelled work.
+    if terminal_owner {
+        authorize(&owner)?;
+        for task in &authorized {
+            authorize(task)?;
+        }
+        return Ok(changed);
     }
     // This fence also prevents fresh chunk admission after keep-owner cancellation.
     c.query("UPDATE tasks SET metadata=metadata || jsonb_build_object('review_chunks_cancelled_attempt',$3::bigint),updated_at=$4::timestamptz WHERE id=$1 AND tenant_id=$2",&[Some(scope.owner),Some(scope.tenant),Some(&attempt.to_string()),Some(&date)]).map_err(|_|Error::Unavailable)?;

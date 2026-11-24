@@ -4289,3 +4289,19 @@ chunk, late authorization rollback of both owner cancellation and workflow
 history, successful queued cancellation, and replay without another event.
 Standalone strict and legacy cancellation tests also passed after the shared
 transaction refactor. Strict Clippy passed for all targets.
+
+### Cancellation after a shared review finishes
+
+An attached workflow can now finish cancellation when its shared review owner
+has already completed or failed, provided every admitted chunk and run is
+terminal with matching statuses. This path preserves the owner's status,
+result and metadata, as well as completed child work. A running or queued
+child beneath a terminal owner rejects cancellation instead of hiding the
+inconsistent state. Authorization still runs before the workflow transition
+commits, and replay adds no event.
+
+Validation: the PostgreSQL workflow fixture passed for the completed-owner
+race, rejection of active and queued children, late authorization rollback,
+result preservation and replay. The ordinary queued-owner cancellation fixture
+also passed. Strict Clippy passed for all targets. This adapter still awaits
+scheduler integration; active worker termination is separate unfinished work.
