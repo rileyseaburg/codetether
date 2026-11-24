@@ -293,3 +293,156 @@ fn stored_status_resolution_reauthorizes_and_never_overwrites_target() {
         vec![vec![Some("0".into())]]
     );
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn status_admission_is_atomic_and_deduplicates_changed_diagnostics() {
+    use codetether_api::postgres::forgejo_status_admission::{Sources, admit};
+    let db = Database::start_transport(true);
+    let config = usage::Config {
+        endpoint: db.endpoint(),
+        password: None,
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    codetether_api::migrations::run(
+        codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),
+        &codetether_api::migrations::bundled(),
+    )
+    .unwrap();
+    let mut c = db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('admit-status','admit-status'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('admit-status-workspace','admit-status','Admit','/admit')").unwrap();
+    let b = Binding {
+        tenant: "admit-status",
+        repository: "owner/repo",
+        workspace: "admit-status-workspace",
+        worker: "worker",
+        model: "provider:model",
+    };
+    let first = event("failed");
+    let changed = event("another failure");
+    accept(&config, &b, &first, true, |_| Ok(())).unwrap();
+    accept(&config, &b, &changed, true, |_| Ok(())).unwrap();
+    let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let (status, checkout, peer) = resolution_peer::admission(7);
+    let mut calls = 0;
+    let error = admit(
+        &config,
+        &b,
+        first.digest(),
+        &Sources {
+            enabled: true,
+            status: &status,
+            checkout: &checkout,
+        },
+        &now,
+        |_| {
+            calls += 1;
+            if calls == 16 {
+                Err(Error::Forbidden)
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .unwrap_err();
+    peer.join().unwrap();
+    assert_eq!(error, Error::Forbidden);
+    assert_eq!(calls, 16);
+    for table in ["tasks", "task_runs", "forgejo_status_admissions"] {
+        assert_eq!(
+            c.query(&format!("SELECT count(*)::text FROM {table}"), &[])
+                .unwrap()
+                .rows,
+            vec![vec![Some("0".into())]]
+        );
+    }
+    let mut original = None;
+    for (event, created) in [(&first, true), (&first, false), (&changed, false)] {
+        let (status, checkout, peer) = resolution_peer::admission(7);
+        let admitted = admit(
+            &config,
+            &b,
+            event.digest(),
+            &Sources {
+                enabled: true,
+                status: &status,
+                checkout: &checkout,
+            },
+            &now,
+            |_| Ok(()),
+        )
+        .unwrap();
+        peer.join().unwrap();
+        assert_eq!(admitted.created, created);
+        if let Some(ref task) = original {
+            assert_eq!(&admitted.task, task)
+        } else {
+            original = Some(admitted.task.clone())
+        }
+    }
+    assert_eq!(c.query("SELECT agent_type,metadata->>'workflow_stage',metadata->'post_clone_task'->>'agent_type',metadata->'post_clone_task'->'metadata'->>'pr_head_sha',metadata->>'git_url' FROM tasks",&[]).unwrap().rows,
+        vec![vec![Some("clone_repo".into()),Some("prepare".into()),Some("build".into()),Some("0123456789012345678901234567890123456789".into()),Some("https://forge.example/owner/repo.git".into())]]);
+    assert_eq!(c.query("SELECT status,task_timeout_seconds::text,priority::text,target_agent_name FROM task_runs",&[]).unwrap().rows,
+        vec![vec![Some("queued".into()),Some("604800".into()),Some("500".into()),Some("worker".into())]]);
+    // Exercise the real native claim/completion boundary and clone continuation.
+    use codetether_api::{
+        conversations::worker_sync::WorkerIdentity,
+        postgres::{
+            execution_claim,
+            execution_finish::{self, Completion},
+        },
+    };
+    c.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('status-worker','worker','admit-status','active'); UPDATE workspaces SET worker_id='status-worker' WHERE id='admit-status-workspace'").unwrap();
+    let worker = WorkerIdentity {
+        id: "status-worker".into(),
+        tenant: "admit-status".into(),
+    };
+    let parent = original.unwrap();
+    let claim = execution_claim::claim(&config, &worker, &parent, 3600, &now).unwrap();
+    let run = match &claim["run_id"] {
+        codetether_api::json::Value::String(s) => s.clone(),
+        _ => panic!(),
+    };
+    let completion = Completion {
+        task: &parent,
+        run: &run,
+        status: "completed",
+        result: Some("prepared"),
+        error: None,
+    };
+    execution_finish::finish(&config, &worker, &completion, &now).unwrap();
+    assert_eq!(
+        execution_finish::finish(&config, &worker, &completion, &now),
+        Err(Error::Conflict)
+    );
+    let children = c
+        .query(
+            "SELECT task_id FROM post_clone_admissions WHERE parent_task_id=$1",
+            &[Some(&parent)],
+        )
+        .unwrap();
+    assert_eq!(children.rows.len(), 1);
+    let child = children.rows[0][0].clone().unwrap();
+    let claim = execution_claim::claim(&config, &worker, &child, 3600, &now).unwrap();
+    let run = match &claim["run_id"] {
+        codetether_api::json::Value::String(s) => s.clone(),
+        _ => panic!(),
+    };
+    execution_finish::finish(
+        &config,
+        &worker,
+        &Completion {
+            task: &child,
+            run: &run,
+            status: "completed",
+            result: Some("repaired"),
+            error: None,
+        },
+        &now,
+    )
+    .unwrap();
+    assert_eq!(c.query("SELECT agent_type,status,metadata->>'workflow_stage',metadata->>'git_branch' FROM tasks WHERE id=$1",&[Some(&child)]).unwrap().rows,
+        vec![vec![Some("build".into()),Some("completed".into()),Some("fix".into()),Some("fix/ci".into())]]);
+}

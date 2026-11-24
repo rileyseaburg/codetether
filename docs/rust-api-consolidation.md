@@ -5039,3 +5039,29 @@ Validation: PostgreSQL integration passed for resolution from a stored receipt,
 disabled/rerouted rejection before network access, late authorization rollback,
 identical replay and conflicting replacement refusal. Seven resolver tests and
 strict all-target Clippy checks passed. No dependencies were added.
+
+### Admit native status preparation and continuation
+
+Migration 170 records one preparation admission per tenant, repository, PR,
+head and status context. Native admission re-resolves the stored status target,
+then uses the configured checkout client to verify the repository clone URL,
+open PR, same-repository head/base, pinned head and branch. The preparation
+plan uses the existing `clone_repo` → `post_clone_task` contract; the child is a
+build task targeting the same configured workspace, worker and model. CI text
+is carried as untrusted diagnostic data, not execution configuration.
+
+A tenant lock serializes duplicate and busy-workspace checks. New admissions
+apply cleanup and budget checks and commit the preparation task, queued run and
+logical duplicate key together. Both stages retain priority 500; preparation
+has the existing seven-day timeout. A changed status description with the same
+logical key reuses the original task rather than overwriting its prompt.
+Authorization is rechecked before commit. Native webhook enrollment, polling,
+and execution by a deployed worker remain cutover work; the Python status path
+is not yet removed.
+
+Validation: PostgreSQL integration passed for late authorization rollback of all
+execution records, exact replay and changed-description deduplication, pinned
+clone/build metadata, and the real native claim/completion database path.
+Completing preparation admitted exactly one build continuation; duplicate
+completion failed; the continuation was then claimed and completed. Strict
+all-target Clippy checks passed. No dependencies were added.

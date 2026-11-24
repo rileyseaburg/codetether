@@ -1169,3 +1169,5 @@ pub mod worker_cancellation;
 pub mod forgejo_status_inbox;
 
 pub mod forgejo_status_resolution;
+
+pub mod forgejo_status_admission;

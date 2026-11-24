@@ -10,7 +10,7 @@ use crate::{
     json::{Object, Value},
 };
 
-fn read(
+pub(super) fn read(
     connection: &mut Session,
     binding: &Binding<'_>,
     digest: &str,
@@ -31,7 +31,7 @@ fn read(
     }
     Ok((receipt, workspace))
 }
-fn begin(config: &Config) -> Result<Session, Error> {
+pub(super) fn begin(config: &Config) -> Result<Session, Error> {
     let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     connection
@@ -39,7 +39,7 @@ fn begin(config: &Config) -> Result<Session, Error> {
         .map_err(|_| Error::Unavailable)?;
     Ok(connection)
 }
-fn snapshot(
+pub(super) fn snapshot(
     config: &Config,
     binding: &Binding<'_>,
     digest: &str,

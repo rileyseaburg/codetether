@@ -6,20 +6,61 @@ use std::{
     time::{Duration, Instant},
 };
 pub(super) fn start(number: u64) -> (Client, thread::JoinHandle<()>) {
+    let (client, _, thread) = serve(number, false);
+    (client, thread)
+}
+pub(super) fn admission(
+    number: u64,
+) -> (
+    Client,
+    codetether_api::forgejo::issue_plan::Client,
+    thread::JoinHandle<()>,
+) {
+    serve(number, true)
+}
+fn serve(
+    number: u64,
+    checkout: bool,
+) -> (
+    Client,
+    codetether_api::forgejo::issue_plan::Client,
+    thread::JoinHandle<()>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let client = Client::new(listener.local_addr().unwrap(), "owner/repo", "test-token").unwrap();
+    let issue_client = codetether_api::forgejo::issue_plan::Client::new(
+        listener.local_addr().unwrap(),
+        "owner/repo",
+        "https://forge.example/owner/repo.git",
+        "test-token",
+    )
+    .unwrap();
     let handle = thread::spawn(move || {
         let row = format!(
-            r#"{{"number":{number},"state":"open","merged":false,"mergeable":true,"head":{{"sha":"0123456789012345678901234567890123456789","ref":"fix/ci"}}}}"#
+            r#"{{"number":{number},"state":"open","merged":false,"mergeable":true,"head":{{"sha":"0123456789012345678901234567890123456789","ref":"fix/ci","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","repo":{{"full_name":"owner/repo"}}}}}}"#
         );
-        for (path, body) in [
+        let mut responses = vec![
             (
                 "/api/v1/repos/owner/repo/pulls?state=open&limit=50&page=1".into(),
                 format!("[{row}]"),
             ),
-            (format!("/api/v1/repos/owner/repo/pulls/{number}"), row),
-        ] {
+            (
+                format!("/api/v1/repos/owner/repo/pulls/{number}"),
+                row.clone(),
+            ),
+        ];
+        if checkout {
+            responses.push(("/api/v1/repos/owner/repo".into(),r#"{"full_name":"owner/repo","clone_url":"https://forge.example/owner/repo.git","default_branch":"main"}"#.into()));
+            responses.push((
+                format!("/api/v1/repos/owner/repo/issues/{number}"),
+                format!(
+                    r#"{{"number":{number},"state":"open","title":"Repair CI","body":"failure"}}"#
+                ),
+            ));
+            responses.push((format!("/api/v1/repos/owner/repo/pulls/{number}"), row));
+        }
+        for (path, body) in responses {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut socket = loop {
                 match listener.accept() {
@@ -56,5 +97,5 @@ pub(super) fn start(number: u64) -> (Client, thread::JoinHandle<()>) {
             .unwrap();
         }
     });
-    (client, handle)
+    (client, issue_client, handle)
 }
