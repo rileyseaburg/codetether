@@ -3493,3 +3493,23 @@ payload reconstruction). The PostgreSQL/OPA runtime integration passed with a
 503-then-201 Forgejo fixture, byte-identical retries, pending receipt inspection,
 credential revocation, local accepted replay, and tenant reassignment. Strict
 Clippy passed for all targets.
+
+### Native issue queue consumption
+
+Added `consume_forgejo_issue`, a bounded authenticated queue consumer over the
+native issue inbox. It selects only due actionable receipts matching the trusted
+routing binding and excludes confirmed remote creations. A session advisory
+lock serializes consumers per tenant/repository/workspace across dispatch.
+Migration 151 persists attempt counts and retry times, with exponential backoff
+saved before network work. Process death releases the lock while retaining the
+retry delay. The dispatcher continues to recover exact saved payloads.
+
+Process background-loop/configuration wiring and native workflow execution
+remain unfinished; no Python dispatcher is removed by this change.
+
+Validation: the PostgreSQL/OPA runtime integration passed with consumer lock
+contention, persisted attempt counts, a deferred receipt skipped until due,
+503-to-201 recovery, successful-receipt exclusion, and credential revocation.
+The first run exposed the shared query helper's transaction requirement; the
+consumer now commits selection/backoff before dispatch. The corrected test and
+strict Clippy for all targets passed.

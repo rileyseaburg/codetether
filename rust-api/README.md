@@ -10509,3 +10509,14 @@ payload, including their original prompt template and idempotency key. A lost or
 failed response leaves the request pending; a later call repeats the exact
 payload after rechecking authorization. Accepted replay is local and still
 reauthorizes. This is a single-attempt dispatcher, not yet a background scheduler.
+
+`Runtime::consume_forgejo_issue` processes at most one due receipt for a trusted
+integration binding. It excludes non-actionable receipts and successfully created
+tasks, matches the saved workspace/worker/model, and holds a dedicated PostgreSQL
+session advisory lock across dispatch. Competing consumers return `Busy`. Before
+an attempt it persists an exponential retry delay (5 seconds initially, capped
+at 5 minutes), so a crash releases the lock without immediately retrying. The
+attempt result distinguishes idle, busy, created, and failed; failures do not
+silently discard the receipt. Database time determines eligibility. Migration
+151 adds the attempt counter, due time, and lookup index. This bounded consumer
+still needs wiring into the process's background scheduling/configuration.

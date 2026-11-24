@@ -22104,7 +22104,7 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
 
 
 
-    use codetether_api::postgres::forgejo_issue_plans::Target;
+    use codetether_api::postgres::{forgejo_issue_plans::Target,forgejo_issue_consumer::Outcome};
     use codetether_api::{
         conversations::worker_sync, json::{Object, Value}, policy::{Opa, Rule, access::IdentityVerifier},
         postgres::{conversation_runtime::{Authenticate, Runtime}, execution_claim::Error},
@@ -22177,12 +22177,26 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
         }
     });
     let target=Target{address,clone_url:"https://forgejo.example/owner/repo.git",token:"synthetic"};
-    assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::OutcomeUnknown));
+    let lock=r#"forgejo-issue-consumer:["issue-a","owner/repo","issue-workspace"]"#;
+    c.query("SELECT pg_advisory_lock(hashtextextended($1,0))",&[Some(lock)]).unwrap();
+    assert_eq!(runtime.consume_forgejo_issue(&binding,&target,&credential).unwrap(),Outcome::Busy);
+    c.query("SELECT pg_advisory_unlock(hashtextextended($1,0))",&[Some(lock)]).unwrap();
+    assert_eq!(runtime.consume_forgejo_issue(&binding,&target,&credential).unwrap(),Outcome::Failed{key:key.clone(),error:Error::OutcomeUnknown});
+    assert_eq!(c.query("SELECT dispatch_attempts::text,(next_dispatch_at>received_at)::text FROM forgejo_issue_inbox",&[]).unwrap().rows,vec![vec![Some("1".into()),Some("true".into())]]);
+    c.batch("UPDATE forgejo_issue_inbox SET next_dispatch_at=NOW()+interval '1 hour'").unwrap();
+    assert_eq!(runtime.consume_forgejo_issue(&binding,&target,&credential).unwrap(),Outcome::Idle);
+
     assert_eq!(c.query("SELECT (remote_task_id IS NULL)::text FROM forgejo_task_creation",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
     allowed.store(false,Ordering::SeqCst);
     assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
+    assert_eq!(runtime.consume_forgejo_issue(&binding,&target,&credential),Err(Error::Forbidden));
     allowed.store(true,Ordering::SeqCst);
-    assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential).unwrap().id,42);
+    c.batch("UPDATE forgejo_issue_inbox SET next_dispatch_at=NOW()-interval '1 second'").unwrap();
+    let Outcome::Created{key:created_key,task}=runtime.consume_forgejo_issue(&binding,&target,&credential).unwrap() else {panic!("expected creation")};
+    assert_eq!(created_key,key);assert_eq!(task.id,42);
+    c.batch("UPDATE forgejo_issue_inbox SET next_dispatch_at=NOW()-interval '1 second'").unwrap();
+    assert_eq!(runtime.consume_forgejo_issue(&binding,&target,&credential).unwrap(),Outcome::Idle);
+    assert_eq!(c.query("SELECT dispatch_attempts::text FROM forgejo_issue_inbox",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
     server.join().unwrap();
     let plan=runtime.resolve_forgejo_issue(&binding,&key,&target,&credential).unwrap();
     assert_eq!(plan.number,9);assert_eq!(plan.pull_request,7);assert_eq!(plan.related_issue,Some(6));

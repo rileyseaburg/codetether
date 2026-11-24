@@ -81,6 +81,19 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Consume one due receipt, with durable backoff and cross-process ownership.
+    pub fn consume_forgejo_issue(
+        &self,
+        binding: &Binding<'_>,
+        target: &Target<'_>,
+        credential: &Request,
+    ) -> Result<super::forgejo_issue_consumer::Outcome, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_issue_consumer::consume_one(&self.database, binding, target, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Reconstruct and deliver one accepted issue receipt using its durable state.
     pub fn dispatch_forgejo_issue(
         &self,
