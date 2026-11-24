@@ -97,7 +97,7 @@ pub fn verify(
     let event = webhook::header(request, &["x-forgejo-event", "x-gitea-event"])?;
     from_payload(event, &request.body, mentions, bot_login)
 }
-/// Only authenticated provider recovery and signature-verified intake may call this.
+/// Shared by authenticated provider recovery, authorized legacy transfer and signed intake.
 pub(super) fn from_payload(
     event: &str,
     raw: &[u8],

@@ -5264,3 +5264,38 @@ zero-task side-effect checks. Two executable CLI tests passed default mode,
 explicit enqueue, credential transport and invalid/remote endpoint handling.
 All 26 focused remaining Python webhook/automation tests passed. Strict
 all-target Rust Clippy passed. No third-party dependency was introduced.
+
+### Native handoff for never-attempted legacy inbox receipts
+
+`forgejo::legacy_inbox` validates a persisted receipt against its configured
+repository/API base and recomputes the legacy delivery identity from its
+canonical issue/comment key. It projects intent through the shared native
+parser. Only pending rows with zero attempts, no notification, no plan, no
+result and no remote task ID qualify as never attempted. Every other unfinished
+row requires reconciliation; acknowledged rows are already complete for intake.
+
+Migration 171 adds `forgejo_legacy_transfers`, tying the preserved old receipt to
+its native successor, enrolled routing and original-row digest. Native transfer
+acquires the exact advisory lock used by the Python inbox worker, re-reads the
+row under lock, authorizes the workspace, inserts/reconciles the native receipt,
+and acknowledges the legacy receipt in one transaction. A lost or denied
+commit cannot leave only one side of the handoff committed. Existing transfers
+are replayable only with matching tenant/workspace/worker/model enrollment.
+
+This operation performs no provider call and creates no task. Its runtime entry
+point pins the caller and rechecks OPA workspace authority before commit.
+Automatic draining and adoption/reconciliation of attempted receipts still need
+to be connected; the Python inbox worker remains until those paths are ready.
+
+The initial transfer path also requires the receipt to be isolated: any other
+legacy receipt for the same repository/issue requires grouped reconciliation.
+This prevents a legacy predecessor or follower from advancing independently
+while native intake takes ownership. Public legacy intake and the old recovery
+command no longer create new legacy receipts.
+
+Validation: the PostgreSQL integration passed contention with the real legacy
+advisory lock, late-authorization rollback of all handoff records, deferral of
+attempt/notification/plan/result/remote-task evidence, grouped-receipt deferral,
+configured-source enforcement, successful transfer and replay, changed-routing
+rejection, preserved original context and zero task creation. Migration 171 was
+applied by the bundled native migration runner. Strict all-target Clippy passed.

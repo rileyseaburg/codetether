@@ -74,3 +74,5 @@ pub mod status_target;
 pub mod status_plan;
 
 pub mod legacy_recovery;
+
+pub mod legacy_inbox;
