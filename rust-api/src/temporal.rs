@@ -68,7 +68,7 @@ pub struct ControlSignal<'a> {
     pub requested_by: &'a str,
 }
 impl ControlSignal<'_> {
-    fn payload(&self, remote_task: u64, request_id: &str) -> Result<Value, Error> {
+    pub(crate) fn payload(&self, remote_task: u64, request_id: &str) -> Result<Value, Error> {
         if self.requested_by.len() > 1024 || self.requested_by.chars().any(char::is_control) {
             return Err(Error::Invalid);
         }

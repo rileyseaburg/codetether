@@ -1099,3 +1099,5 @@ pub mod mcp_events;
 pub mod rule_event_worker;
 
 pub mod github_host;
+
+pub mod forgejo_controls;

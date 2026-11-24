@@ -3212,3 +3212,23 @@ Validation passed: 22 Forgejo unit tests covering existing PR verification and
 new control contracts, timestamp boundaries, tampering, aliases, malformed
 inputs and deterministic legacy IDs; strict Clippy across all targets. No live
 Forgejo or Temporal action was sent.
+
+## Persist native Forgejo control admission
+
+Added migration 147 and a std-only PostgreSQL admission transaction for verified
+controls. It pins signed intent and execution destination under a tenant-local
+request ID, assigns a globally unique Temporal request ID, and serializes
+competing admissions. It loads and locks the current task, checks the tenant and
+Forgejo/Temporal metadata, and runs caller authorization before admission and
+again before commit. Reusing a request ID with another intent, task or execution
+fails. Previously accepted receipts still require fresh task authorization.
+
+This is durable admission only. Dispatch and retry ownership fencing must be
+connected before retiring the Python HTTP control endpoint. The new table stores
+no bearer tokens or private keys, and admission sends no external signal.
+
+Validation passed: disposable PostgreSQL with all bundled migrations, exercising
+pre/post-admission authorization denial and rollback, idempotent receipts,
+conflicting action/task/run/namespace, cross-tenant rejection and ID isolation,
+and revoked task provenance after acceptance. Strict Clippy passed for all
+Rust targets. No live Temporal or Forgejo mutation was performed.

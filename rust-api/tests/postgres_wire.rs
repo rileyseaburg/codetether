@@ -21801,3 +21801,50 @@ fn native_github_progress_gap_is_tenant_scoped_paginated_and_read_only() {
     assert_eq!(c.query("SELECT count(*)::text FROM github_review_admissions",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
     assert_eq!(c.query("SELECT count(*)::text FROM task_runs WHERE github_last_comment_at IS NOT NULL",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
 }
+
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable Forgejo controls"]
+fn forgejo_controls_pin_signed_intent_and_recheck_tenant_authority() {
+    use codetether_api::{forgejo::control, http::{Request,Header}, postgres::{forgejo_controls, temporal_signals::Destination, usage, execution_claim::Error}};
+    let db = Database::start_transport(true);
+    let config = usage::Config { endpoint:db.endpoint(), password:None, user:"postgres".into(), database:"postgres".into(), timeout:Duration::from_secs(5) };
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(), &codetether_api::migrations::bundled()).unwrap();
+    let mut setup = db.connect();
+    setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('control-a','control-a'),('control-b','control-b');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES
+        ('task-a','control-a','T','P','working','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"temporal_orchestrated":true}'),
+        ('other-a','control-a','T','P','working','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"temporal_orchestrated":true}'),
+        ('task-b','control-b','T','P','working','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"temporal_orchestrated":true}');"#).unwrap();
+    let request = |body: &str, signature: &str| Request { method:"POST".into(), target:control::PATH.into(), body:body.as_bytes().to_vec(), trailers:vec![], headers:vec![Header { name:"X-Forgejo-Signature".into(), value:signature.as_bytes().to_vec() }] };
+    let cancel = control::verify(&request(r#"{"action":"cancel","task_id":7,"issued_at":1000,"request_id":"same-id"}"#, "4623a4ae591b7a22914d39574c21c507d5dd9e0981eaf0ac7b069a3c91d4d553"), b"test-secret", 1000).unwrap();
+    let retry = control::verify(&request(r#"{"action":"retry","task_id":7,"issued_at":1000,"request_id":"same-id"}"#, "23057e2a5d27f1b7e58795231e92fb1c727973911ebf2e24ce43fc595e63019d"), b"test-secret", 1000).unwrap();
+    let mut d = Destination {tenant:"control-a",repository:"owner/repo",remote_task:7,address:"127.0.0.1:1".parse().unwrap(),namespace:"default",run_id:"pinned-run"};
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    let mut calls=0;
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_| { calls+=1; if calls==2 {Err(Error::Forbidden)} else {Ok(())} }),Err(Error::Forbidden));
+    assert_eq!(setup.query("SELECT count(*)::text FROM forgejo_control_requests",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let first=forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|Ok(())).unwrap();
+    assert!(!first.accepted);
+    assert_ne!(first.temporal_request_id,cancel.request_id());
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|Ok(())).unwrap(),first);
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&retry,|_|Ok(())),Err(Error::Conflict));
+    assert_eq!(forgejo_controls::admit(&config,&d,"other-a",&cancel,|_|Ok(())),Err(Error::Conflict));
+    d.run_id="different-run";
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|Ok(())),Err(Error::Conflict));
+    d.run_id="pinned-run";
+    d.namespace="another-namespace";
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|Ok(())),Err(Error::Conflict));
+    d.namespace="default";
+    d.tenant="control-b";
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|panic!()),Err(Error::Forbidden));
+    let other=forgejo_controls::admit(&config,&d,"task-b",&cancel,|_|Ok(())).unwrap();
+    assert_ne!(first.temporal_request_id,other.temporal_request_id);
+    d.tenant="control-a";
+    setup.batch("UPDATE forgejo_control_requests SET state='accepted' WHERE tenant_id='control-a'").unwrap();
+    assert!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|Ok(())).unwrap().accepted);
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    setup.batch("UPDATE tasks SET metadata='{}'::jsonb WHERE id='task-a'").unwrap();
+    assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|panic!()),Err(Error::Forbidden));
+    assert_eq!(setup.query("SELECT count(*)::text FROM forgejo_control_requests",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+}

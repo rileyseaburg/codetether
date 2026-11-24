@@ -10330,3 +10330,19 @@ bounded to 255 ASCII letters, digits, hyphens, underscores or periods, excluding
 Duplicate JSON keys and ambiguous signature headers are rejected. Repository,
 tenant and Temporal destination are not inferred from this payload. This parser
 does not itself prevent replay or activate the HTTP route.
+
+`postgres::forgejo_controls::admit` persists verified control requests using
+migration `147_forgejo_control_requests`. The caller supplies a trusted task and
+Temporal destination and authorizes the freshly loaded task. Admission verifies
+the task's tenant, Forgejo repository/remote-task metadata and Temporal marker;
+it rechecks authorization before commit. The same tenant/request ID can only
+replay the exact signed intent with the original task, gateway, namespace and
+workflow run. Conflicting reuse is rejected, and concurrent admission is
+serialized. A server-generated Temporal request UUID prevents collisions
+between different tenants using the same inbound request ID.
+
+An admission receipt does not mean a signal was sent. Dispatch, fresh retry
+execution ownership checks, and the public route remain to be connected. Pending
+rows contain no authentication tokens. The signed request ID in the stored
+intent is inbound provenance; the receipt's UUID is the ID to use for Temporal
+transport and any retry of that transport.
