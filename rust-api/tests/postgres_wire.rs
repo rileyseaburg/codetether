@@ -21903,3 +21903,43 @@ fn forgejo_control_dispatch_fences_ownership_and_retries_identical_signal() {
     forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Ok(())).unwrap();
     assert_eq!(forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Err(Error::Forbidden)),Err(Error::Forbidden));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; Forgejo issue intake"]
+fn forgejo_issue_intake_is_authorized_immutable_and_deduplicated() {
+    use codetether_api::{forgejo::issue_event,github::mention::Mentions,http::{Request,Header},postgres::{forgejo_issue_inbox::{self,Binding},usage,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('issue-a','issue-a'),('issue-b','issue-b'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('issue-workspace','issue-a','Issue','/issue'),('foreign-workspace','issue-b','Foreign','/foreign')").unwrap();
+    let event=|kind:&str,body:&str,signature:&str| {
+        issue_event::verify(&Request{method:"POST".into(),target:"/v1/webhooks/forgejo".into(),body:body.as_bytes().to_vec(),trailers:vec![],headers:vec![Header{name:"X-Forgejo-Event".into(),value:kind.as_bytes().to_vec()},Header{name:"X-Forgejo-Signature".into(),value:signature.as_bytes().to_vec()}]},b"secret",&Mentions::new("codetether",""),"codetether").unwrap().unwrap()
+    };
+    let first=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix this","user":{"login":"human"}}}"#,"5d2f456ea0a2189709d592c9529475d8a108212d92f46b375a5c31d302783c6f");
+    let alias=event("pull_request_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix this","user":{"login":"human"}}}"#,"5d2f456ea0a2189709d592c9529475d8a108212d92f46b375a5c31d302783c6f");
+    let changed=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix something else","user":{"login":"human"}}}"#,"09744ff7391ce58989857f5d0e64f59525263fbc5008ea6dcd41ad85b7434246");
+    let next=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":18,"body":"@codetether fix this","user":{"login":"human"}}}"#,"ddc222013f882e88ed7552ccced8b9d679a4cc815af9fa9f28c2f1ea2acd2e93");
+    let binding=Binding{tenant:"issue-a",repository:"owner/repo",workspace:"issue-workspace",worker:"worker",model:"provider:model"};
+    let foreign=Binding{workspace:"foreign-workspace",..binding};
+    assert_eq!(forgejo_issue_inbox::accept(&config,&foreign,&first,|_|panic!()),Err(Error::Forbidden));
+    assert_eq!(forgejo_issue_inbox::accept(&config,&binding,&first,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    let mut calls=0;
+    assert_eq!(forgejo_issue_inbox::accept(&config,&binding,&first,|_|{calls+=1;if calls==2 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_issue_inbox",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert!(forgejo_issue_inbox::accept(&config,&binding,&first,|_|Ok(())).unwrap());
+    assert!(!forgejo_issue_inbox::accept(&config,&binding,&alias,|_|Ok(())).unwrap());
+    assert_eq!(forgejo_issue_inbox::accept(&config,&binding,&changed,|_|Ok(())),Err(Error::Conflict));
+    let rerouted=Binding{worker:"different-worker",..binding};
+    assert_eq!(forgejo_issue_inbox::accept(&config,&rerouted,&first,|_|Ok(())),Err(Error::Conflict));
+    assert_eq!(forgejo_issue_inbox::accept(&config,&binding,&first,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    std::thread::scope(|scope| {
+        let handles=(0..4).map(|_|scope.spawn(||forgejo_issue_inbox::accept(&config,&binding,&next,|_|Ok(())))).collect::<Vec<_>>();
+        let created=handles.into_iter().map(|h|usize::from(h.join().unwrap().unwrap())).sum::<usize>();
+        assert_eq!(created,1);
+    });
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_issue_inbox",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    assert_eq!(c.query("SELECT context->>'body' FROM forgejo_issue_inbox WHERE delivery_key='owner/repo#9:comment:17'",&[]).unwrap().rows,vec![vec![Some("@codetether fix this".into())]]);
+    // This new queue must not accidentally activate the old Python dispatcher.
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_webhook_inbox",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+}

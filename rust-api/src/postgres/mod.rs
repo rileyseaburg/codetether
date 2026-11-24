@@ -1103,3 +1103,5 @@ pub mod github_host;
 pub mod forgejo_controls;
 
 pub mod forgejo_control_http;
+
+pub mod forgejo_issue_inbox;

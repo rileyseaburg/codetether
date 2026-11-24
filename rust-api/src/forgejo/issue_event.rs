@@ -7,11 +7,28 @@ use crate::{
 };
 
 pub struct Event {
+    issue: u64,
+    comment: u64,
     event: &'static str,
     context: Object,
     digest: String,
 }
 impl Event {
+    pub fn issue_number(&self) -> u64 {
+        self.issue
+    }
+    pub fn delivery_key(&self) -> String {
+        if self.comment == 0 {
+            format!("{}#{}:issues:body", self.repository(), self.issue)
+        } else {
+            format!(
+                "{}#{}:comment:{}",
+                self.repository(),
+                self.issue,
+                self.comment
+            )
+        }
+    }
     pub fn event(&self) -> &str {
         self.event
     }
@@ -144,6 +161,8 @@ pub fn verify(
         ),
     ]);
     Ok(Some(Event {
+        issue,
+        comment,
         event,
         context,
         digest: super::review_evidence::digest(&request.body),

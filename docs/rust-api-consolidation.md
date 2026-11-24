@@ -3292,3 +3292,22 @@ Validation passed: three native parser tests covering both comment event names,
 issue aliases, opening/edit behavior, bot aliases, human comments on bot-owned
 issues, omission of raw repository secrets, malformed identities and signature
 tampering; strict Clippy across all targets. No live provider action was sent.
+
+## Durable native Forgejo issue intake
+
+Added migration 148 and an immutable native issue queue, isolated from the legacy
+Python dispatcher. Admission requires a workspace in the configured tenant,
+rechecks caller authorization and pause controls before commit, and stores only
+the parsed context plus fixed worker/model routing. Logical issue/comment keys
+deduplicate hook fan-out independently of event aliases or unsigned delivery
+headers; changed context or routing conflicts rather than replacing admitted
+work. The runtime wrapper pins a verified service subject and tenant and checks
+workspace write/automation authority. Public intake and native workflow consumer
+wiring remain; no Python path was removed before its replacement can consume work.
+
+Validation passed with disposable PostgreSQL and all bundled migrations:
+foreign workspace rejection, authorization denial before/after insert with
+rollback, duplicate event aliases, conflicting context/routing, fresh authority
+checks on replay, and four concurrent deliveries creating one receipt. The
+legacy Python inbox remained empty. Strict Clippy passed across all Rust targets.
+No provider request or workflow execution was performed.

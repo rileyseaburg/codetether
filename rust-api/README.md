@@ -10380,3 +10380,18 @@ routing must still come from trusted configuration. This parser is not yet
 connected to durable issue intake or its workflow worker: those Python paths
 remain until the Rust replacements can consume the event end to end. PR review
 and signed control routes already use their native handlers.
+
+`postgres::forgejo_issue_inbox::accept` now persists native issue receipts using
+migration `148_forgejo_issue_inbox`. It locks the configured tenant workspace,
+rechecks authorization and pause controls before commit, and pins worker/model
+routing. Logical comment identity deduplicates repository/system hook fan-out
+including the two supported comment event names. Issue-open events use a
+separate body identity. Repeated logical identity with changed context or routing
+returns a conflict without modifying the original receipt. The raw signed-body
+digest is retained for provenance, not used as the logical deduplication key.
+
+The native issue queue is separate from `forgejo_webhook_inbox`, so admitting an
+event cannot silently invoke the old Python dispatcher. The runtime admission
+method verifies the configured service subject and tenant and requires workspace
+write/automation authority. No public issue route or workflow consumer is
+activated by this storage API yet.
