@@ -3802,3 +3802,25 @@ duplicate retaining its closure intent, provider failure without advancement,
 late authorization revocation rolling back advancement, a closed duplicate
 advancing via the actual scheduler, and repeat resolution without provider I/O.
 Strict Clippy passed for all targets.
+
+### Deliver triage explanations through a durable reservation
+
+Migration 155 records each workflow attempt's triage comment reservation and
+confirmed remote comment ID. The scheduler invokes delivery for closure-worthy
+intents. Reservation commits before network access, then delivery reacquires
+the workflow and task locks, revalidates the saved intent and destination, and
+checks a duplicate target is still open. It searches for the exact saved comment
+before issuing at most one POST. Replays of an unresolved reservation perform
+read-only reconciliation; an absent comment never permits a second POST. A
+confirmed receipt replays locally after authorization checks.
+
+This deliberately leaves an unresolved reservation pending if no remote receipt
+can be found, including a crash before submission. Issue closure and the final
+triage workflow transition are still not implemented. The Python activity
+therefore remains until the full replacement executes and verifies those steps.
+
+Validation: the scoped PostgreSQL workflow test passed with a failed POST,
+read-only empty reconciliation, subsequent exact-comment recovery, receipt
+replay without the provider, authorization denial and destination-change
+rejection. The fixture observes exactly one POST across these attempts.
+Strict Clippy passed for all targets after simplifying a nested condition.

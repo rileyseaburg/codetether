@@ -22058,6 +22058,43 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{repo}','\"foreign/repo\"') WHERE id=$1",&[Some(&code.task)]).unwrap();
     assert_eq!(triage_intent::freeze(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Forbidden));
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{repo}','\"owner/repo\"') WHERE id=$1",&[Some(&code.task)]).unwrap();
+
+    use codetether_api::postgres::forgejo_triage_comment as triage_comment;
+    let listener=std::net::TcpListener::bind(address).unwrap();
+    let expected_comment=intent.comment.clone().unwrap();
+    let comment_server=std::thread::spawn(move || {
+        let found=codetether_api::json::encode(&codetether_api::json::Value::Array(vec![codetether_api::json::Value::Object(codetether_api::json::Object::from([
+            ("id".into(),73_u64.into()),("body".into(),codetether_api::json::Value::String(expected_comment.clone()))
+        ]))]));
+        for (method,path,status,body) in [
+            ("GET","/api/v1/repos/owner/repo/issues/6",200,r#"{"number":6,"state":"open"}"#),
+            ("GET","/api/v1/repos/owner/repo/issues/9/comments?page=1&limit=50",200,"[]"),
+            ("POST","/api/v1/repos/owner/repo/issues/9/comments",503,"{}"),
+            ("GET","/api/v1/repos/owner/repo/issues/6",200,r#"{"number":6,"state":"open"}"#),
+            ("GET","/api/v1/repos/owner/repo/issues/9/comments?page=1&limit=50",200,"[]"),
+            ("GET","/api/v1/repos/owner/repo/issues/6",200,r#"{"number":6,"state":"open"}"#),
+            ("GET","/api/v1/repos/owner/repo/issues/9/comments?page=1&limit=50",200,found.as_str()),
+            ("GET","/api/v1/repos/owner/repo/issues/9/comments?page=2&limit=50",200,"[]"),
+        ] {
+            let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method,method);assert_eq!(request.target,path);
+            if method=="POST" {
+                let codetether_api::json::Value::Object(payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
+                assert_eq!(payload["body"],codetether_api::json::Value::String(expected_comment.clone()));
+            }
+            write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    assert_eq!(triage_comment::deliver(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    assert_eq!(triage_comment::deliver(&config,&binding,&key,&target,|_|Ok(())),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_triage_comments WHERE comment_id IS NULL",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    assert_eq!(triage_comment::deliver(&config,&binding,&key,&target,|_|Ok(())),Err(Error::OutcomeUnknown));
+    assert_eq!(triage_comment::deliver(&config,&binding,&key,&target,|_|Ok(())),Ok(73));
+    comment_server.join().unwrap();
+    assert_eq!(triage_comment::deliver(&config,&binding,&key,&target,|_|Ok(())),Ok(73));
+    assert_eq!(triage_comment::deliver(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    assert_eq!(triage_comment::deliver(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict));
     use codetether_api::postgres::forgejo_triage_execution as triage_execution;
     // Bind the same configured gateway again; resolution must inspect fresh
     // evidence, never a model-supplied URL or the old discovery candidates.

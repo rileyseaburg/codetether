@@ -125,7 +125,16 @@ pub fn tick(
                         &mut authorize,
                     )?;
                     report.advanced += u64::from(result.advanced);
-                    // Closure intents remain pending until durable delivery is wired.
+                    if result.closure.is_some() {
+                        super::forgejo_triage_comment::deliver(
+                            config,
+                            b,
+                            key,
+                            target,
+                            &mut authorize,
+                        )?;
+                    }
+                    // Closing the issue still requires its own durable effect.
                 }
                 _ => (), // Later stages are not yet executable by this runner.
             }
