@@ -22041,6 +22041,24 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let code=direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap();
     assert_eq!(c.query("SELECT prompt FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some(format!("{}{}",context.prefix,prompt))]]);
     assert!(!direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap().created);
+    use codetether_api::postgres::forgejo_triage_intent as triage_intent;
+    assert_eq!(triage_intent::freeze(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Conflict));
+    c.query("UPDATE tasks SET status='completed',result='CODETETHER_TRIAGE: duplicate #6' WHERE id=$1",&[Some(&code.task)]).unwrap();
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&code.run)]).unwrap();
+    assert!(observation::observe_code(&config,&binding,&key,|_|Ok(())).unwrap().advanced);
+    let mut checks=0;
+    assert_eq!(triage_intent::freeze(&config,&binding,&key,&target,|_|{checks+=1;if checks==3{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_triage_intents",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let intent=triage_intent::freeze(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert_eq!(intent.code_task,code.task);assert_eq!(intent.issue,9);assert_eq!(intent.verdict,"duplicate");assert_eq!(intent.duplicate,Some(6));
+    assert!(intent.comment.as_ref().unwrap().contains("Closing as a duplicate of #6"));
+    c.query("UPDATE tasks SET result='CODETETHER_TRIAGE: proceed' WHERE id=$1",&[Some(&code.task)]).unwrap();
+    assert_eq!(triage_intent::freeze(&config,&binding,&key,&target,|_|Ok(())).unwrap(),intent);
+    assert_eq!(triage_intent::freeze(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict));
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{repo}','\"foreign/repo\"') WHERE id=$1",&[Some(&code.task)]).unwrap();
+    assert_eq!(triage_intent::freeze(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Forbidden));
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{repo}','\"owner/repo\"') WHERE id=$1",&[Some(&code.task)]).unwrap();
+
     assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap(),plan);
     assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())).unwrap(),result);
     forgejo_issue_inbox::accept(&config,&binding,&next,|_|Ok(())).unwrap();

@@ -3762,3 +3762,23 @@ reconciliation and POST tests. Durable intent storage and workflow execution are
 still required before retiring the Python triage activity. No live comments
 were posted.
 Strict Clippy passed for all targets.
+
+### Persist native triage decisions
+
+Migration 154 adds a triage intent keyed by tenant, repository, inbox receipt,
+and workflow attempt. Preparation reads the completed build task and run under
+locks, validates their workspace and workflow identity, and freezes the verdict,
+duplicate target and exact comment body. The saved Forgejo gateway and issue
+plan must match. The workflow journal serializes first preparation. Subsequent
+calls reauthorize and retain the original intent even if the task result changes.
+A self-duplicate becomes proceed, matching the legacy no-closure behavior.
+
+This is intent preparation only. Fresh duplicate eligibility checks, durable
+comment/closure attempts and applying the resulting workflow event remain to
+be wired before the Python triage activity can be removed.
+
+Validation: the scoped PostgreSQL task-creation/workflow test passed with added
+checks for premature preparation, late authorization rollback, exact replay,
+changed destination rejection and task identity tampering. No remote mutation
+occurs during intent preparation.
+Strict Clippy passed for all targets.
