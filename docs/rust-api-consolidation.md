@@ -3232,3 +3232,22 @@ pre/post-admission authorization denial and rollback, idempotent receipts,
 conflicting action/task/run/namespace, cross-tenant rejection and ID isolation,
 and revoked task provenance after acceptance. Strict Clippy passed for all
 Rust targets. No live Temporal or Forgejo mutation was performed.
+
+## Dispatch native Forgejo controls with issue ownership
+
+Connected durable control admission to Temporal dispatch. A fresh transaction
+resolves issue scope from the stored inbox and uses the same advisory lock and
+supersession check as issue handoffs. The lock and task row remain held through
+the network attempt and accepted-receipt commit. Retry always checks for newer
+work; cancel takes the lock without the retry supersession restriction. Missing
+intake evidence fails closed. Task provenance and caller authorization are
+rechecked, including immediately before sending. Unknown responses retain the
+same pending Temporal UUID and payload for retry; accepted replay still checks
+authority. Public HTTP configuration and identity wiring remain to be connected.
+
+Validation passed against disposable PostgreSQL: durable admission regression,
+legacy/native issue-lock and supersession regression, and dispatch with missing
+intake, newer work, competing locks, an uncertain HTTP response followed by an
+identical retry, and authorized local receipt replay. The HTTP stub verified
+that the issue lock remained held during both requests. Strict Clippy passed
+across all targets. No live service mutation was performed.

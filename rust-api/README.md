@@ -10346,3 +10346,12 @@ execution ownership checks, and the public route remain to be connected. Pending
 rows contain no authentication tokens. The signed request ID in the stored
 intent is inbound provenance; the receipt's UUID is the ID to use for Temporal
 transport and any retry of that transport.
+
+`postgres::forgejo_controls::deliver` now connects admission to the Temporal
+transport. It resolves the issue scope from durable Forgejo intake, acquires the
+shared issue lock, checks that a retry has not been superseded, and retains that
+lock through the HTTP attempt and receipt commit. Both task provenance and caller
+authorization are rechecked. Missing intake evidence blocks dispatch, including
+for legacy tasks. Unknown HTTP outcomes retain the pending server-generated UUID;
+accepted receipts replay locally with current authorization. The public control
+route still needs configuration/identity wiring before Python can be removed.

@@ -21848,3 +21848,58 @@ fn forgejo_controls_pin_signed_intent_and_recheck_tenant_authority() {
     assert_eq!(forgejo_controls::admit(&config,&d,"task-a",&cancel,|_|panic!()),Err(Error::Forbidden));
     assert_eq!(setup.query("SELECT count(*)::text FROM forgejo_control_requests",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; fenced control dispatch"]
+fn forgejo_control_dispatch_fences_ownership_and_retries_identical_signal() {
+    use codetether_api::{forgejo::control, http::{Request,Header}, postgres::{forgejo_controls, temporal_signals::Destination, usage, execution_claim::Error}};
+    let db = Database::start_transport(true);
+    let config = usage::Config { endpoint:db.endpoint(), password:None, user:"postgres".into(), database:"postgres".into(), timeout:Duration::from_secs(5) };
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(), &codetether_api::migrations::bundled()).unwrap();
+    let mut setup = db.connect();
+    setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('control-a','control-a'),('control-b','control-b');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES
+        ('task-a','control-a','T','P','working','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"temporal_orchestrated":true}'),
+        ('other-a','control-a','T','P','working','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"temporal_orchestrated":true}'),
+        ('task-b','control-b','T','P','working','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"temporal_orchestrated":true}');"#).unwrap();
+    let request = |body: &str, signature: &str| Request { method:"POST".into(), target:control::PATH.into(), body:body.as_bytes().to_vec(), trailers:vec![], headers:vec![Header { name:"X-Forgejo-Signature".into(), value:signature.as_bytes().to_vec() }] };
+    let _cancel = control::verify(&request(r#"{"action":"cancel","task_id":7,"issued_at":1000,"request_id":"same-id"}"#, "4623a4ae591b7a22914d39574c21c507d5dd9e0981eaf0ac7b069a3c91d4d553"), b"test-secret", 1000).unwrap();
+    let retry = control::verify(&request(r#"{"action":"retry","task_id":7,"issued_at":1000,"request_id":"same-id"}"#, "23057e2a5d27f1b7e58795231e92fb1c727973911ebf2e24ce43fc595e63019d"), b"test-secret", 1000).unwrap();
+
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let d=Destination {tenant:"control-a",repository:"owner/repo",remote_task:7,address:listener.local_addr().unwrap(),namespace:"default",run_id:"pinned-run"};
+    // No durable issue scope means no dispatch.
+    assert_eq!(forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Ok(())),Err(Error::Conflict));
+    setup.batch(r#"INSERT INTO forgejo_webhook_inbox(delivery_id,event,context,api_base,native_task_id,received_at) VALUES
+        ('own','issue_comment','{"repo":"owner/repo","number":3,"actionable":true}','https://forgejo.example',7,'2026-01-01T00:00:00Z'),
+        ('newer','issue_comment','{"repo":"owner/repo","number":3,"actionable":true}','https://forgejo.example',8,'2026-01-02T00:00:00Z');"#).unwrap();
+    assert_eq!(forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Ok(())),Err(Error::Conflict));
+    setup.batch("DELETE FROM forgejo_webhook_inbox WHERE delivery_id='newer'").unwrap();
+    let mut legacy=db.connect();
+    legacy.query("SELECT pg_advisory_lock(hashtextextended($1,0))",&[Some("forgejo-inbox:https://forgejo.example:owner/repo:3")]).unwrap();
+    assert_eq!(forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Ok(())),Err(Error::Conflict));
+    drop(legacy);
+    let mut observer=db.connect();
+    let server=std::thread::spawn(move || {
+        let mut first=None;
+        for status in [503,200] {
+            let (socket,_)=listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.target,"/api/v1/namespaces/default/workflows/forgejo-agent-task-7/signal/control");
+            // The issue lock is held during the external HTTP request.
+            assert_eq!(observer.query("SELECT pg_try_advisory_lock(hashtextextended($1,0))::text",&[Some("forgejo-inbox:https://forgejo.example:owner/repo:3")]).unwrap().rows,vec![vec![Some("false".into())]]);
+            if let Some(first)=&first {assert_eq!(&request.body,first);} else {first=Some(request.body);}
+            write!(reader.get_mut(),"HTTP/1.1 {status} Response\r\nContent-Length: 2\r\n\r\n{{}}").unwrap();
+        }
+    });
+    assert_eq!(forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Ok(())),Err(Error::OutcomeUnknown));
+    assert_eq!(setup.query("SELECT state FROM forgejo_control_requests",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+    forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Ok(())).unwrap();
+    server.join().unwrap();
+    assert_eq!(setup.query("SELECT state FROM forgejo_control_requests",&[]).unwrap().rows,vec![vec![Some("accepted".into())]]);
+    // The HTTP listener is gone: accepted replay must be local and authorized.
+    forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Ok(())).unwrap();
+    assert_eq!(forgejo_controls::deliver(&config,&d,"task-a",&retry,"synthetic",|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+}
