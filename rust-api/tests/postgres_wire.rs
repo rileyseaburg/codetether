@@ -22416,6 +22416,30 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         assert_eq!(c.query("SELECT count(*)::text FROM task_runs",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
         c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{review_attempt}','2') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
         assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+        use codetether_api::postgres::forgejo_workflow_owner_result as owner_result;
+        c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{review_attempt}','1') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
+        assert!(!owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
+        let blocked=std::env::var_os("FORGEJO_OWNER_BLOCKED").is_some();
+        let verdict=if blocked {"BLOCKED"} else {"APPROVED"};
+        let status=if blocked {"failed"} else {"completed"};
+        c.query("UPDATE tasks SET status=$2,result=$3,metadata=metadata||jsonb_build_object('review_verdict',$4::text,'review_published',true) WHERE id=$1",&[Some(&owner.task_id),Some(status),Some(&format!("{verdict}\n\nEvidence")),Some(verdict)]).unwrap();
+        assert!(matches!(owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+        c.query("INSERT INTO forgejo_review_decisions(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,decision,state,review_gateway,review_state,review_id,status_target_url,status_state,status_id) VALUES($1,$2,1,$3,7,$4,jsonb_build_object('verdict',$5::text,'detail','Evidence'),'pending',$6,'delivered',88,$7,'delivered',91)",&[Some(binding.tenant),Some(&owner.task_id),Some(binding.repository),Some(&selected.head_sha),Some(verdict),Some(&address.to_string()),Some(&selected.url)]).unwrap();
+        assert!(matches!(owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+        c.query("UPDATE forgejo_review_decisions SET state='published' WHERE owner_task_id=$1",&[Some(&owner.task_id)]).unwrap();
+        let mut checks=0;
+        assert!(matches!(owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+        assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("6".into())]]);
+        let observed=owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();assert!(observed.advanced);
+        assert_eq!(observed.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::PublishReview{recovery_owner:true});
+        assert!(!owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
+        c.query("UPDATE tasks SET result='tampered evidence' WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
+        assert!(matches!(owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+        c.query("UPDATE tasks SET result=$2 WHERE id=$1",&[Some(&owner.task_id),Some(&format!("{verdict}\n\nEvidence"))]).unwrap();
+        let published=owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();assert!(published.advanced);assert_eq!(published.snapshot.revision,8);
+        if blocked {assert_eq!(published.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Fix));}
+        else {assert!(matches!(published.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));}
+        assert!(!owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
         return;
     }
     use codetether_api::postgres::forgejo_workflow_review_admission as review_admission;

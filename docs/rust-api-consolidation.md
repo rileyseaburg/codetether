@@ -4214,3 +4214,23 @@ workspace authorization, moved PR head, late authorization rollback, atomic
 attachment, replay without provider access, unchanged owner metadata, no extra
 run, and rejection of a changed owner attempt. Strict Clippy passed for all
 targets.
+
+### Consuming shared owner results
+
+The native owner-result adapter checks the attached owner and attempt against
+the saved PR target. It advances a completed review only after both review and
+commit-status delivery receipts exist and the published decision agrees with
+the task's verdict, result and terminal status. BLOCKED owners retain their
+failed status while supplying the owner-specific blocked verdict to the
+workflow. Publication progression consumes those existing receipts without
+posting a duplicate review.
+
+Owner scheduler selection and the owner-specific fix, cancellation and
+finalization paths remain migration work; this adapter is not yet selected by
+the regular scheduler.
+
+Validation: PostgreSQL integration passed for approved and blocked owners,
+working-owner no-op, missing/unpublished decision rejection, late authorization
+rollback, tampered result rejection, and repeated observation/publication.
+The approved case reaches completed finalization; the blocked case reaches
+owner fix dispatch. Strict Clippy passed for all targets.
