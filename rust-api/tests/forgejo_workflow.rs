@@ -216,3 +216,52 @@ fn timeout_remediation_triage_and_activity_failure_are_explicit() {
         }
     );
 }
+
+#[test]
+fn durable_events_round_trip_and_reject_ambiguous_shapes() {
+    use codetether_api::json::{self, Value};
+    let events = vec![
+        Event::Dispatched("t".into()),
+        Event::Terminal {
+            task: "t".into(),
+            status: Status::Completed,
+            verdict: Verdict::Approved,
+            review_owner: true,
+        },
+        Event::Triaged("proceed".into()),
+        Event::Published(Verdict::Blocked),
+        Event::ActivityFailed("error".into()),
+        Event::Cancel,
+        Event::Retry,
+        Event::StageTimedOut,
+        Event::Cancelled,
+        Event::Finalized,
+        Event::RetryWindowElapsed,
+    ];
+    for event in events {
+        assert_eq!(
+            Event::from_value(&json::parse(&json::encode(&event.to_value())).unwrap()).unwrap(),
+            event
+        );
+    }
+    for raw in [
+        r#"["retry",true]"#,
+        r#"["published","maybe"]"#,
+        r#"["dispatched",""]"#,
+        r#"["terminal","t","working","unknown",false]"#,
+        r#"["terminal","t","failed","blocked","true"]"#,
+        r#"{}"#,
+    ] {
+        assert_eq!(
+            Event::from_value(&json::parse(raw).unwrap()),
+            Err(Error::InvalidInput)
+        );
+    }
+    assert!(
+        Event::from_value(&Value::Array(vec![
+            Value::String("dispatched".into()),
+            Value::String("t".repeat(256))
+        ]))
+        .is_err()
+    );
+}

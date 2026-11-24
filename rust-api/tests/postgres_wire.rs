@@ -22244,14 +22244,40 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     server.join().unwrap();
     let plan=runtime.resolve_forgejo_issue(&binding,&key,&target,&credential).unwrap();
     assert_eq!(plan.number,9);assert_eq!(plan.pull_request,7);assert_eq!(plan.related_issue,Some(6));
+    use codetether_api::{forgejo::workflow::{Event as WorkflowEvent,Phase,Stage,Status,Verdict},postgres::forgejo_workflow_journal::Delivery};
+    let initial=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();
+    assert_eq!(initial.revision,0);assert_eq!(initial.state.phase(),&Phase::Dispatch(Stage::Prepare));
+    let dispatched=WorkflowEvent::Dispatched("native-prepare".into());
+    let updated=runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"dispatch",expected_revision:0,event:&dispatched}),&credential).unwrap();
+    assert_eq!(updated.revision,1);assert_eq!(updated.state.phase(),&Phase::Wait(Stage::Prepare));
+    let terminal=WorkflowEvent::Terminal{task:"native-prepare".into(),status:Status::Completed,verdict:Verdict::Unknown,review_owner:false};
+    let updated=runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"terminal",expected_revision:1,event:&terminal}),&credential).unwrap();
+    assert_eq!(updated.revision,2);assert_eq!(updated.state.phase(),&Phase::Dispatch(Stage::Code));
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap(),updated);
+    let duplicate=runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"dispatch",expected_revision:0,event:&dispatched}),&credential).unwrap();
+    assert!(duplicate.duplicate);assert_eq!(duplicate.revision,2);assert_eq!(duplicate.state,updated.state);
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"dispatch",expected_revision:0,event:&WorkflowEvent::Cancel}),&credential),Err(Error::Conflict));
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"stale",expected_revision:0,event:&WorkflowEvent::Cancel}),&credential),Err(Error::Conflict));
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"invalid",expected_revision:2,event:&terminal}),&credential),Err(Error::Conflict));
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap(),updated);
+    std::thread::scope(|scope| {
+        let first=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-a",expected_revision:2,event:&WorkflowEvent::Cancel}),&credential));
+        let second=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-b",expected_revision:2,event:&WorkflowEvent::Cancel}),&credential));
+        let results=[first.join().unwrap(),second.join().unwrap()];
+        assert_eq!(results.iter().filter(|r|r.is_ok()).count(),1);
+        assert_eq!(results.iter().filter(|r|**r==Err(Error::Conflict)).count(),1);
+    });
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,3);
     // Accepted replay must be local but still authenticated and authorized.
     assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential).unwrap().id,42);
     allowed.store(false,Ordering::SeqCst);
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential),Err(Error::Forbidden));
     assert_eq!(runtime.accept_forgejo_issue(&binding,&first,&credential),Err(Error::Forbidden));
     assert_eq!(runtime.resolve_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
     assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
     allowed.store(true,Ordering::SeqCst);
     c.batch("UPDATE workspaces SET tenant_id='issue-b' WHERE id='issue-workspace'").unwrap();
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential),Err(Error::Forbidden));
     assert_eq!(runtime.resolve_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
     assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
 }

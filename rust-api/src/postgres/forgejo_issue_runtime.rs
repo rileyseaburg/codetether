@@ -81,6 +81,20 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Commit a trusted workflow event or recover the current durable phase.
+    pub fn advance_forgejo_issue_workflow(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        delivery: Option<super::forgejo_workflow_journal::Delivery<'_>>,
+        credential: &Request,
+    ) -> Result<super::forgejo_workflow_journal::Snapshot, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_workflow_journal::advance(&self.database, binding, key, delivery, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Consume one due receipt, with durable backoff and cross-process ownership.
     pub fn consume_forgejo_issue(
         &self,

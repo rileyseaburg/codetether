@@ -1115,3 +1115,5 @@ mod forgejo_issue_runtime;
 pub mod forgejo_issue_dispatch;
 
 pub mod forgejo_issue_consumer;
+
+pub mod forgejo_workflow_journal;

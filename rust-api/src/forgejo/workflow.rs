@@ -318,3 +318,5 @@ fn valid(value: &str) -> Result<(), Error> {
         Ok(())
     }
 }
+
+mod codec;

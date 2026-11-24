@@ -10582,8 +10582,25 @@ be retried. Cancellation during an admitted dispatch waits for its task ID befor
 requesting cancellation, avoiding an untracked running task.
 
 This module performs no I/O and is not yet the durable workflow runner. The
-runner still needs state persistence, activity dispatch, deduplicated event
-receipts, deadline scheduling, and control-signal wiring. In particular, the
+runner now has the journal described below, but still needs activity dispatch,
+deadline scheduling, and control-signal wiring. In particular, the
 runner must schedule the seven-day stage/retry windows; the state machine only
 accepts their explicit expiry events. The Python workflow remains active until
 that execution path is replaced.
+
+Migration 152 adds a versioned workflow journal and ordered event receipts.
+`Runtime::advance_forgejo_issue_workflow` initializes or recovers a confirmed
+issue task's workflow and optionally appends one trusted event. It verifies the
+current tenant/workspace binding, pins the remote task, locks the journal row,
+and requires the expected revision. An exact event-ID/payload/revision replay
+returns the current state without appending; reused IDs with different payloads,
+stale new events, and invalid transitions are rejected. History contains task
+identifiers and decisions, not prompts or credentials. The next phase is derived
+by replaying the committed history, including pending cancellation and retry.
+
+The current journal bounds replay to 10,000 events and fails closed beyond that
+limit; archival/checkpoint support remains to be implemented. It currently
+initializes issue-created fix workflows. Stage execution, effect receipts,
+deadlines, remediation admission, and automatic advancement still need wiring.
+Callers of the runtime method must authenticate the event source independently;
+workspace authorization alone does not establish a task-terminal event's origin.

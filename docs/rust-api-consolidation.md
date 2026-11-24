@@ -3572,3 +3572,24 @@ reviews, cancellation/retry acknowledgement ordering, stale task events,
 timeouts, remediation, triage, and activity failure. Strict Clippy passed for
 all targets. These tests validate decisions, not durable execution or live
 Temporal interoperability.
+
+### Durable native workflow history
+
+Added the version-one workflow event codec and migration 152 journal tables.
+The authorized runtime entry point initializes from a confirmed native remote
+task receipt, checks immutable routing, and replays ordered events. Appends use
+an expected revision under a row lock and record a unique event ID in the same
+transaction. Exact duplicate delivery returns recovered current state; changed
+payloads, stale revisions, and invalid transitions roll back. Read/replay also
+requires current service and workspace authorization.
+
+The history currently has a 10,000-event bound; checkpoint/archive support is
+unfinished. Journal initialization covers issue-created fix workflows. The
+runner still needs stage effects, event-origin verification, deadlines,
+remediation admission, and automatic advancement. The Python workflow remains.
+
+Validation: six workflow/codec tests passed. The PostgreSQL/OPA integration
+passed initialization, ordered advancement, recovery on a fresh connection,
+exact duplicate replay, changed-payload rejection, stale revision and invalid
+transition rollback, concurrent writers (one commit, one conflict), credential
+revocation, and tenant reassignment. Strict Clippy passed after two style fixes.
