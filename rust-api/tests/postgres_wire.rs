@@ -22401,6 +22401,34 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());server.join().unwrap();
         let fix=review_admission::admit_fix(&config,&binding,&key,&target,&now,|_|Ok(())).unwrap();assert!(!fix.created);
         assert_eq!(c.query("SELECT agent_type,metadata->>'parent_task_id',metadata->>'pr_head_sha',metadata->>'fix_attempt' FROM tasks WHERE id=$1",&[Some(&fix.task)]).unwrap().rows,vec![vec![Some("build".into()),Some(admitted.task.clone()),Some("b".repeat(40)),Some("1".into())]]);
+        assert!(!observation::observe_fix(&config,&binding,&key,|_|Ok(())).unwrap().advanced);
+        if std::env::var_os("FORGEJO_FIX_TIMEOUT").is_some() {
+            c.query("UPDATE forgejo_workflow_events SET received_at=clock_timestamp()-interval '169 hours' WHERE event_id='fix:1:1'",&[]).unwrap();
+            let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+            assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+            let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+            assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+            let cancelled=observation::observe_fix(&config,&binding,&key,|_|Ok(())).unwrap();
+            assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Failed,..}));
+            assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&fix.task)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+        } else {
+            c.query("UPDATE tasks SET status='completed' WHERE id=$1",&[Some(&fix.task)]).unwrap();
+            assert_eq!(observation::observe_fix(&config,&binding,&key,|_|Ok(())),Err(Error::Conflict));
+            c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&fix.run)]).unwrap();
+            c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{review_task_id}','\"other-review\"') WHERE id=$1",&[Some(&fix.task)]).unwrap();
+            assert_eq!(observation::observe_fix(&config,&binding,&key,|_|Ok(())),Err(Error::Forbidden));
+            c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{review_task_id}',to_jsonb($2::text)) WHERE id=$1",&[Some(&fix.task),Some(&admitted.task)]).unwrap();
+            let mut checks=0;
+            assert_eq!(observation::observe_fix(&config,&binding,&key,|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+            let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+            assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+            let completed=observation::observe_fix(&config,&binding,&key,|_|Ok(())).unwrap();
+            assert!(!completed.advanced);assert_eq!(completed.snapshot.revision,10);
+            assert_eq!(completed.snapshot.state.phase(),&Phase::Dispatch(Stage::Review));
+            assert_eq!(completed.snapshot.state.parent_task(),fix.task);
+            assert_eq!(c.query("SELECT count(*)::text FROM forgejo_workflow_events WHERE event_id='fix-terminal:1:1'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+        }
+
     }
 
 

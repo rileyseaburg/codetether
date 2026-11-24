@@ -4098,3 +4098,20 @@ Validation: PostgreSQL workflow integration passed for both APPROVED and
 CHANGES_REQUESTED publication. The fix case covers a changed PR head, late
 authorization rollback, scheduler admission and replay with no duplicate task.
 Strict Clippy passed for all targets.
+
+### Direct workflow fix completion
+
+The native scheduler observes fix task/run terminal states and advances a
+completed fix to review with that fix as its parent. Observation verifies the
+workflow attempt, review parent, saved PR head and branch, tenant, workspace,
+and remote task identity. Fix terminal event IDs include the fix round so a
+second fix can complete within the same workflow attempt.
+
+Fix waits use the existing stage deadline. Cancellation only terminates an
+unclaimed queued run; a running run still requires worker acknowledgement.
+
+Validation: PostgreSQL integration passed for fix completion, mismatched parent
+rejection, task/run status disagreement, authorization rollback, terminal-event
+replay, fix timeout and queued cancellation, plus the existing approval path.
+Strict Clippy passed for all targets. Review-owner orchestration, automatic
+creation of missing PRs, and active worker cancellation still need migration.

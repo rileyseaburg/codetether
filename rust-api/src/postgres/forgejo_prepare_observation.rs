@@ -45,6 +45,14 @@ pub fn observe_review(
 ) -> Result<Observed, Error> {
     observe_stage(config, b, key, Stage::Review, None, authorize)
 }
+pub fn observe_fix(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    observe_stage(config, b, key, Stage::Fix, None, authorize)
+}
 /// Cancel only work that has not been claimed. Running work remains pending
 /// until the worker cancellation protocol acknowledges termination.
 pub fn cancel_pending(
@@ -68,6 +76,7 @@ fn observe_stage(
     let (stage_name, agent_type) = match stage {
         Stage::Prepare => ("prepare", "clone_repo"),
         Stage::Code => ("code", "build"),
+        Stage::Fix => ("fix", "build"),
         Stage::Review => ("review", "review"),
         _ => return Err(Error::Invalid),
     };
@@ -104,11 +113,17 @@ fn observe_stage(
     {
         return Err(Error::Forbidden);
     }
+    if stage == Stage::Fix
+        && (text(metadata, "parent_task_id")? != Some(snapshot.state.review_task())
+            || text(metadata, "review_task_id")? != Some(snapshot.state.review_task()))
+    {
+        return Err(Error::Forbidden);
+    }
     let creation=one(&mut c,"SELECT to_jsonb(r) FROM forgejo_task_creation r WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
     if metadata.get("forgejo_agent_task_id") != creation.get("remote_task_id") {
         return Err(Error::Conflict);
     }
-    if stage == Stage::Review {
+    if matches!(stage, Stage::Review | Stage::Fix) {
         if metadata.get("review_owner") == Some(&Value::Bool(true)) {
             return Err(Error::Conflict);
         }
@@ -189,9 +204,9 @@ fn observe_stage(
             b,
             key,
             Some(Delivery {
-                id: &if stage == Stage::Review {
+                id: &if matches!(stage, Stage::Review | Stage::Fix) {
                     format!(
-                        "review-terminal:{}:{}",
+                        "{stage_name}-terminal:{}:{}",
                         snapshot.state.attempt(),
                         snapshot.state.fix_round()
                     )
