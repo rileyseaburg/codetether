@@ -5361,3 +5361,29 @@ issue locking, execution ownership and Temporal handoff. Three native event
 parser tests and the native PostgreSQL immutable/deduplicated intake test pass.
 The touched Python files pass Ruff. No legacy receipts or database tables were
 deleted by this code removal.
+
+### Verify checkpointed legacy provider tasks in Rust
+
+`forgejo::legacy_task` adds the read-only provider check needed before adopting
+attempted legacy inbox work. It first validates the receipt digest and configured
+repository/API base using the existing legacy projection. It reconstructs the
+original Python dispatch key from the frozen issue/PR/related-PR plan, requires a
+saved native task ID, and rejects an inconsistent saved dispatch result.
+
+The client uses only the configured loopback Forgejo gateway and a fixed task-ID
+GET path. It compares returned ID, issue/PR, operation, key, head, source, comment,
+and actor with the saved intent; unknown statuses or missing evidence fail
+closed. Caller authorization runs before parsing, before the request, and after
+the response. The returned observation contains only task ID, status and key,
+not provider credentials, prompts or display URLs.
+
+This component does not yet adopt work, mark legacy receipts acknowledged,
+modify remote status or replace the legacy drain. Its caller must authorize the
+persisted row and revalidate the database snapshot in the authorization callback;
+atomic ownership transfer and reconciliation of tasks lacking a saved ID remain
+required before retiring the Python execution path.
+
+Validation: four native tests pass for frozen issue/PR/related-PR keys, remote
+identity mismatch, missing checkpoint evidence, fixed authenticated GET routing,
+and revocation before and after the request. Provider tests use a local HTTP
+fixture; they do not establish compatibility with a deployed Forgejo instance.
