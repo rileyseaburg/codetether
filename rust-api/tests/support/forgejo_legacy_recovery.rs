@@ -148,11 +148,19 @@ fn legacy_recovery_snapshot_is_authorized_read_only_and_detects_existing_work() 
             .rows,
         vec![vec![Some("1".into())]]
     );
+    c.batch("UPDATE forgejo_webhook_deliveries SET issue_number=7")
+        .unwrap();
+    exercise_admission(&config, &binding);
 }
 
-fn exercise_provider(config: &usage::Config, binding: &Binding<'_>, mutate: bool) {
-    use codetether_api::{forgejo::legacy_recovery::Client, github::mention::Mentions};
-    use forgejo_legacy_recovery::{Source, Verification};
+fn provider(
+    config: &usage::Config,
+    mutate: bool,
+) -> (
+    codetether_api::forgejo::legacy_recovery::Client,
+    std::thread::JoinHandle<()>,
+) {
+    use codetether_api::forgejo::legacy_recovery::Client;
     use std::{
         io::{BufReader, Write},
         net::TcpListener,
@@ -208,6 +216,13 @@ fn exercise_provider(config: &usage::Config, binding: &Binding<'_>, mutate: bool
             .unwrap();
         }
     });
+    (client, peer)
+}
+
+fn exercise_provider(config: &usage::Config, binding: &Binding<'_>, mutate: bool) {
+    use codetether_api::github::mention::Mentions;
+    use forgejo_legacy_recovery::{Source, Verification};
+    let (client, peer) = provider(config, mutate);
     let mentions = Mentions::new("codetether", "");
     let source = Source {
         client: &client,
@@ -229,5 +244,94 @@ fn exercise_provider(config: &usage::Config, binding: &Binding<'_>, mutate: bool
             panic!("eligible delivery expected")
         };
         assert_eq!(event.delivery_key(), "owner/repo#7:issues:body");
+    }
+}
+
+fn exercise_admission(config: &usage::Config, binding: &Binding<'_>) {
+    use codetether_api::{
+        github::mention::Mentions,
+        postgres::forgejo_legacy_admission::{Outcome, recover},
+    };
+    use forgejo_legacy_recovery::Source;
+    let mentions = Mentions::new("codetether", "");
+    let key = "owner/repo#7:issues:body";
+    let mut c = config.connect().unwrap();
+    for deny in [true, false] {
+        let (client, peer) = provider(config, false);
+        let source = Source {
+            client: &client,
+            mentions: &mentions,
+            bot: "codetether",
+        };
+        let mut checks = 0;
+        let outcome = recover(config, binding, key, &source, |_| {
+            checks += 1;
+            if checks == 20 && !deny {
+                assert_writers_blocked(config);
+            }
+            if checks == 20 && deny {
+                Err(Error::Forbidden)
+            } else {
+                Ok(())
+            }
+        });
+        peer.join().unwrap();
+        assert_eq!(checks, 20, "exercise the final pre-commit authorization");
+        if deny {
+            assert_eq!(outcome, Err(Error::Forbidden));
+            assert_eq!(
+                c.query("SELECT count(*)::text FROM forgejo_issue_inbox", &[])
+                    .unwrap()
+                    .rows,
+                vec![vec![Some("0".into())]]
+            );
+        } else {
+            assert_eq!(
+                outcome,
+                Ok(Outcome::Queued {
+                    delivery_key: key.into()
+                })
+            );
+            // The closed provider proves that replay finishes from durable local state.
+            assert_eq!(
+                recover(config, binding, key, &source, |_| Ok(())),
+                Ok(Outcome::Local(Assessment::Blocked(
+                    "existing-native-receipt"
+                )))
+            );
+        }
+    }
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM forgejo_issue_inbox", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("1".into())]]
+    );
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM forgejo_webhook_deliveries", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("1".into())]]
+    );
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM tasks", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+}
+
+fn assert_writers_blocked(config: &usage::Config) {
+    for statement in [
+        "UPDATE tasks SET status=status WHERE false",
+        "UPDATE forgejo_webhook_inbox SET state=state WHERE false",
+        "UPDATE forgejo_issue_inbox SET worker=worker WHERE false",
+        "UPDATE forgejo_webhook_deliveries SET event=event WHERE false",
+    ] {
+        let mut competing = config.connect().unwrap();
+        competing.batch("SET lock_timeout='50ms'").unwrap();
+        assert!(
+            matches!(competing.query(statement,&[]),Err(codetether_api::postgres::Error::Server(code)) if code == *b"55P03")
+        );
     }
 }

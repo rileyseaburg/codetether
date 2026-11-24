@@ -1178,3 +1178,5 @@ mod forgejo_status_runtime;
 mod forgejo_status_http;
 
 pub mod forgejo_legacy_recovery;
+
+pub mod forgejo_legacy_admission;

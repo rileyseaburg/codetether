@@ -5206,3 +5206,31 @@ current provider verification, row changes during provider I/O, existing local
 work, both inboxes, routing conflicts and malformed legacy identities. Discovery
 created no tasks or receipts and retained the legacy audit row. Strict all-target
 Rust Clippy passed. No third-party dependency was added.
+
+### Atomic native admission of a recovered delivery
+
+`forgejo_legacy_admission::recover` now combines provider verification with a
+transactional native receipt insert. After verification it briefly takes bounded
+write-excluding locks on the legacy audit table, both inboxes and tasks. These
+cover older writers that do not participate in native tenant locking. A fresh
+read-only snapshot under those locks must equal the original candidate, and the
+workspace remains share-locked and authorized through commit. No Forgejo request
+runs while these locks are held.
+
+Recovery uses the same immutable insertion logic as signed issue intake. Late
+authorization loss rolls back the receipt; an uncertain commit is reported as
+unknown. A repeated invocation sees existing native work without contacting the
+provider. Successful recovery preserves the legacy audit row and creates only a
+native receipt, leaving task creation to the existing native issue worker.
+
+The locks are deliberately broad for this explicit recovery operation, with
+five-second lock and statement timeouts. This is not a periodic polling path.
+The runtime wrapper pins service identity and uses the normal OPA workspace
+authorization. CLI wiring and retirement of the Python recovery command remain.
+
+Validation: PostgreSQL integration passed late-authorization rollback, successful
+single receipt admission, replay without provider access, retained audit history
+and zero task creation. Competing writes to each of the four locked tables
+received PostgreSQL lock-timeout errors before commit. The normal signed issue
+intake integration passed unchanged duplicate/immutability checks. Strict
+all-target Rust Clippy passed; no third-party dependency was added.

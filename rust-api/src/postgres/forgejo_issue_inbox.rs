@@ -52,11 +52,24 @@ pub fn accept(
     )?
     .ok_or(Error::Forbidden)?;
     authorize(&workspace)?;
+    let inserted = insert(&mut c, binding, event)?;
+    check_pause()?;
+    authorize(&workspace)?;
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(inserted)
+}
+
+/// Insert within an already authorized transaction; the caller owns commit.
+pub(super) fn insert(
+    c: &mut super::Session,
+    binding: &Binding<'_>,
+    event: &Event,
+) -> Result<bool, Error> {
     let key = event.delivery_key();
     let context = Value::Object(event.context().clone());
-    let inserted=one(&mut c,"WITH inserted AS (INSERT INTO forgejo_issue_inbox(tenant_id,repository,delivery_key,event_name,payload_digest,workspace_id,worker,model,context) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT DO NOTHING RETURNING delivery_key) SELECT to_jsonb(inserted) FROM inserted",
+    let inserted=one(c,"WITH inserted AS (INSERT INTO forgejo_issue_inbox(tenant_id,repository,delivery_key,event_name,payload_digest,workspace_id,worker,model,context) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT DO NOTHING RETURNING delivery_key) SELECT to_jsonb(inserted) FROM inserted",
         &[Some(binding.tenant),Some(binding.repository),Some(&key),Some(event.event()),Some(event.digest()),Some(binding.workspace),Some(binding.worker),Some(binding.model),Some(&json::encode(&context))])?.is_some();
-    let stored=one(&mut c,"SELECT to_jsonb(r) FROM forgejo_issue_inbox r WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 FOR UPDATE",&[Some(binding.tenant),Some(binding.repository),Some(&key)])?.ok_or(Error::Unavailable)?;
+    let stored=one(c,"SELECT to_jsonb(r) FROM forgejo_issue_inbox r WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 FOR UPDATE",&[Some(binding.tenant),Some(binding.repository),Some(&key)])?.ok_or(Error::Unavailable)?;
     // Repo and system hooks may use different event/header names for one comment.
     // Stable logical identity deduplicates them; changed context is never replaced.
     if text(&stored, "workspace_id")? != Some(binding.workspace)
@@ -66,8 +79,5 @@ pub fn accept(
     {
         return Err(Error::Conflict);
     }
-    check_pause()?;
-    authorize(&workspace)?;
-    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(inserted)
 }
