@@ -23582,3 +23582,6 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     let second=codetether_api::postgres::forgejo_remediation_scheduler::tick(&config,&binding,&target,first.next.as_deref(),&now,|_|Ok(())).unwrap();assert_eq!(second.deferred.len(),3);assert!(second.next.is_none());
     assert!(first.deferred.iter().chain(&second.deferred).all(|(_,error)|*error==Error::Conflict));
 }
+
+#[path = "support/forgejo_status_inbox.rs"]
+mod forgejo_status_inbox_tests;

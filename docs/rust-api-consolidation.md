@@ -4974,3 +4974,27 @@ Validation: three focused Rust status-event tests passed, covering exact-byte
 signature tampering, header ambiguity, duplicate keys, invalid repository/head,
 state handling, self-event filtering, bounded projection and digest changes.
 Strict Clippy passed for all targets. No third-party dependency was added.
+
+### Durable failed-status intent
+
+Migration 168 adds a native `forgejo_status_inbox`, separate from the old Python
+webhook queue. Acceptance requires a trusted enable flag, a matching configured
+repository and a tenant-owned workspace. Service/workspace authorization runs
+before the insert and again before commit. The receipt is keyed by tenant,
+repository and exact signed-body digest; replay cannot replace its workspace,
+worker, model or projected intent. Concurrent identical deliveries share one
+receipt. Only head, context, state and diagnostic fields are retained; incoming
+repository credentials are discarded.
+
+Receipts remain `pending_resolution`. They do not create tasks or runs and do
+not grant execution authority. Changed status bodies may produce distinct
+receipts; later remediation admission must independently deduplicate work by
+repository, PR, head and status context. The HTTP route and scheduler are not
+yet switched to this inbox; current-PR resolution and native execution remain
+required before deleting the Python status handler.
+
+Validation: the PostgreSQL integration test passed after applying all bundled
+migrations. It covers disabled intake, repository mismatch, foreign workspace,
+late authorization rollback, replay authorization, immutable worker/model,
+concurrent duplicate delivery, credential exclusion, and no task/run/legacy
+queue side effects. Strict Clippy passed for all targets.
