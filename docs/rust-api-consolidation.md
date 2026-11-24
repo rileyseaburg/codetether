@@ -4538,3 +4538,23 @@ Validation: all six Forgejo creation transport tests passed, including exact
 remediation payload replay after an uncertain response, destination mismatch,
 authorization denial, malformed receipts and encoded-size preflight. Strict
 Clippy passed for all targets.
+
+### Durable remediation intake
+
+Migration 163 adds a tenant-scoped inbox for author-directed remediation.
+The native runtime checks its service identity and workspace grants, and stores
+the normalized request before any remote task creation. The repository/head
+key admits exact retries and rejects changed prompts, sessions, PRs, workspace
+bindings or models. Admission rechecks authorization before commit and honors
+repository/PR pauses. Requests exceeding the creation transport's encoded size
+limit are rejected before storage.
+
+Inbox records remain `pending_verification`: admission neither dispatches work
+nor upgrades caller-provided author/session claims into verified provenance.
+Trusted verification, remote creation coordination and HTTP routing are still
+required before the Python remediation endpoint can be removed.
+
+Validation: the PostgreSQL integration test passed with all bundled migrations.
+It covers initial and late authorization failure, rollback, exact retry,
+conflicting prompt/session/PR/model, foreign workspace rejection, separate
+admission in another tenant, and no task creation or verified-provenance flag.

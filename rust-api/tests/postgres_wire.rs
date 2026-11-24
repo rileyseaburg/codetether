@@ -23216,3 +23216,37 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(runtime.resolve_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
     assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
 }
+
+#[test]
+#[ignore = "requires Docker PostgreSQL"]
+fn forgejo_remediation_intake_is_durable_scoped_and_unverified() {
+    use codetether_api::{forgejo::remediation::Request,json::{self,Value},postgres::{execution_claim::Error,forgejo_issue_inbox::Binding,forgejo_remediation_inbox::accept,usage}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('rem-a','rem-a'),('rem-b','rem-b'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('rem-wa','rem-a','A','/a'),('rem-wb','rem-b','B','/b')").unwrap();
+    let Value::Object(fields)=json::parse(r#"{"repository":"owner/repo","pull_request_number":7,"head_sha":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","prompt":"Fix the parser defect","target_agent_name":"worker-1","resume_session_id":"session:1","context_id":"context:1","author_provenance_id":"ctprov_0123456789abcdef","forgejo_author_login":"author","git_signer":"forgejo:author","blocking_findings":1,"nonblocking_findings":0,"finding_ids":["chunk-1-finding-1"]}"#).unwrap() else{panic!()};
+    let request=Request::parse(fields.clone()).unwrap();
+    let binding=Binding{tenant:"rem-a",repository:"owner/repo",workspace:"rem-wa",worker:"worker-1",model:"provider:model"};
+    assert_eq!(accept(&config,&binding,&request,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    let mut calls=0;
+    assert_eq!(accept(&config,&binding,&request,|_|{calls+=1;if calls==2 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_remediation_inbox",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let foreign=Binding{workspace:"rem-wb",..binding};
+    assert_eq!(accept(&config,&foreign,&request,|_|panic!("foreign workspace authorized")),Err(Error::Forbidden));
+    let wrong_worker=Binding{worker:"other",..binding};
+    assert_eq!(accept(&config,&wrong_worker,&request,|_|panic!()),Err(Error::Forbidden));
+    assert!(accept(&config,&binding,&request,|w|{assert_eq!(w.get("id"),Some(&Value::String("rem-wa".into())));Ok(())}).unwrap());
+    assert!(!accept(&config,&binding,&request,|_|Ok(())).unwrap());
+    for (key,value) in [("prompt",Value::String("Changed instructions".into())),("resume_session_id",Value::String("other-session".into())),("pull_request_number",8_u64.into())] {
+        let mut changed=fields.clone();changed.insert(key.into(),value);
+        assert_eq!(accept(&config,&binding,&Request::parse(changed).unwrap(),|_|Ok(())),Err(Error::Conflict));
+    }
+    let wrong_model=Binding{model:"provider:other",..binding};
+    assert_eq!(accept(&config,&wrong_model,&request,|_|Ok(())),Err(Error::Conflict));
+    let other=Binding{tenant:"rem-b",workspace:"rem-wb",..binding};
+    assert!(accept(&config,&other,&request,|_|Ok(())).unwrap());
+    assert_eq!(c.query("SELECT state,head_sha,(request ? 'provenance_verified')::text FROM forgejo_remediation_inbox ORDER BY tenant_id",&[]).unwrap().rows,vec![vec![Some("pending_verification".into()),Some("a".repeat(40)),Some("false".into())];2]);
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+}

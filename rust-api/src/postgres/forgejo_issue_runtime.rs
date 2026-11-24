@@ -114,6 +114,19 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Persist remediation claims without granting execution or verified provenance.
+    pub fn accept_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        request: &crate::forgejo::remediation::Request,
+        credential: &Request,
+    ) -> Result<bool, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_remediation_inbox::accept(&self.database, binding, request, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Accept only independently verified signed events with operator-owned routing.
     pub fn accept_forgejo_issue(
         &self,

@@ -119,6 +119,10 @@ impl Request {
         fields.insert("head_sha".into(), Value::String(head));
         Ok(Self { fields })
     }
+    /// Canonical input for durable replay; contains unverified claims.
+    pub fn to_value(&self) -> Value {
+        Value::Object(self.fields.clone())
+    }
     pub fn repository(&self) -> &str {
         string(&self.fields, "repository").expect("validated request")
     }

@@ -10718,3 +10718,9 @@ their results. Active worker termination remains unfinished.
 Pausing a PR or source issue blocks new recovery attachment. Existing recovery
 work can still be observed or cancelled while paused; its authorization and
 binding checks remain in force.
+
+Author-directed remediation now has durable, tenant-scoped intake. Exact retries
+reuse the accepted request; changed requests under the same repository/head key
+are rejected. Records remain `pending_verification` and create no execution
+work. The runtime rechecks service identity and workspace authorization before
+commit. Author/session verification and end-to-end routing remain unfinished.
