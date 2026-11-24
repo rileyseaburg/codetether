@@ -208,7 +208,9 @@ from `agent_bridge.py` (blob `af44c87428360f014bdcf2688ed7cb9c8c685acb`), avoidi
 imports of runtime services. Three explicit environment configurations exercised
 manual, personality, and automatic tier selection. No external models or workers
 were contacted. The bundled `src/routing/selectors.json` contains that same
-legacy selector map, not a recommendation of currently available models.
+legacy selector map, not a recommendation of currently available models. The unused
+Python resolver and map have also been retired; all 28 entries were compared
+with the native map and matched exactly before removal.
 
 The exact captured `task_orchestration.py` source has been retired along with
 its duplicate Python tests. These fixtures remain the compatibility evidence;

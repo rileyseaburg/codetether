@@ -5712,3 +5712,19 @@ All 76 focused Python regressions and strict native Clippy pass. A direct
 AgentBridge.create_task smoke check with mocked persistence confirms that the
 remaining producer writes a pending task and preserves model/source metadata.
 The full application migration is still incomplete.
+
+### Retire the duplicate Python model selector
+
+Removed the unused MODEL_SELECTOR, MODEL_SELECTOR_KEYS and resolve_model from
+the legacy bridge. All 28 selector entries were compared directly with the
+native routing/selectors.json and matched exactly. No Python application,
+script or test callers remained. The bridge accepts the model already selected
+by its caller; the native router retains alias resolution and compatibility
+fixtures. This removal does not select a new deployment model.
+
+Validation: seven native routing-selection, configuration and dispatch tests
+pass. The focused Python run has 44 passes and one pre-existing deployment-pin
+failure: committed deploy/argocd/application.yaml selects
+openai-codex/gpt-6-astra-fast:high, while test_approved_model_pin.py expects
+openai-codex/gpt-5.6-luna-fast:max. Both values were verified in HEAD and are
+unchanged by this removal.

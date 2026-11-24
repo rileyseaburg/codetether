@@ -44,82 +44,6 @@ class AgentTaskStatus(str, Enum):
     CANCELLED = 'cancelled'
 
 
-# Model selector mapping: user-friendly names -> provider/model-id
-# This allows users to say "use minimax" instead of "minimax/minimax-m2.1"
-MODEL_SELECTOR = {
-    # Anthropic models
-    'claude-sonnet': 'anthropic/claude-sonnet-4-20250514',
-    'claude-sonnet-4': 'anthropic/claude-sonnet-4-20250514',
-    'sonnet': 'anthropic/claude-sonnet-4-20250514',
-    'claude-opus': 'anthropic/claude-opus-4-20250514',
-    'opus': 'anthropic/claude-opus-4-20250514',
-    'claude-haiku': 'anthropic/claude-haiku',
-    'haiku': 'anthropic/claude-haiku',
-    # Minimax models
-    'minimax': 'minimax/minimax-m2.1',
-    'minimax-m2': 'minimax/minimax-m2.1',
-    'minimax-m2.1': 'minimax/minimax-m2.1',
-    'm2.1': 'minimax/minimax-m2.1',
-    # OpenAI models
-    'gpt-4': 'openai/gpt-4',
-    'gpt-4o': 'openai/gpt-4o',
-    'gpt-4-turbo': 'openai/gpt-4-turbo',
-    'gpt-4.1': 'openai/gpt-4.1',
-    'o1': 'openai/o1',
-    'o1-mini': 'openai/o1-mini',
-    'o3': 'openai/o3',
-    'o3-mini': 'openai/o3-mini',
-    # Google models
-    'gemini': 'google/gemini-2.5-pro',
-    'gemini-pro': 'google/gemini-2.5-pro',
-    'gemini-2.5-pro': 'google/gemini-2.5-pro',
-    'gemini-flash': 'google/gemini-2.5-flash',
-    'gemini-2.5-flash': 'google/gemini-2.5-flash',
-    # xAI models
-    'grok': 'xai/grok-3',
-    'grok-3': 'xai/grok-3',
-    # Default (empty string or None uses agent default)
-    'default': '',
-    '': '',
-}
-
-# List of valid model selector keys for enum validation
-MODEL_SELECTOR_KEYS = list(MODEL_SELECTOR.keys())
-
-
-
-
-def resolve_model(model_input: Optional[str]) -> Optional[str]:
-    """
-    Resolve a user-friendly model name to the full provider/model-id format.
-
-    Args:
-        model_input: User input like 'minimax', 'claude-sonnet', or full 'provider/model-id'
-
-    Returns:
-        Full provider/model-id string, or None if default should be used
-    """
-    if not model_input:
-        return None
-
-    model_lower = model_input.lower().strip()
-
-    # Check if it's already in provider/model format
-    if '/' in model_input:
-        return model_input
-
-    # Look up in selector mapping
-    if model_lower in MODEL_SELECTOR:
-        resolved = MODEL_SELECTOR[model_lower]
-        return resolved if resolved else None
-
-    # If not found, return as-is (let the worker handle validation)
-    logger.warning(
-        f"Unknown model selector '{model_input}', passing through as-is"
-    )
-    return model_input
-
-
 @dataclass
 class AgentTask:
     """Represents a task assigned to an agent."""
@@ -562,7 +486,7 @@ class AgentBridge:
         - 'global': Alias for None (deprecated, use None instead)
 
         Args:
-            model: Full provider/model-id (e.g., 'minimax/minimax-m2.1'). Use resolve_model() to convert friendly names.
+            model: Full provider/model-id, already selected by the caller.
             model_ref: Requested model for routing (provider:model format). Stored for visibility.
         """
         # Normalize 'global' to None for database compatibility
