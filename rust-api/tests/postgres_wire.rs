@@ -22409,8 +22409,10 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert!(matches!(review_target::resolve(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict)));
     if std::env::var_os("FORGEJO_OWNER_ATTACH").is_some() {
         use codetether_api::postgres::{forgejo_workflow_owner_attach as attach,forgejo_owner_create as owner_create};
-        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
-        let owner=owner_create::ensure(&config,&owner_create::Input{tenant:binding.tenant,workspace:binding.workspace,repository:binding.repository,pr:&selected},|_,_|Ok(())).unwrap();
+        let owner_workspace="separate-review-workspace";
+        c.query("INSERT INTO workspaces(id,tenant_id,name,path) VALUES($1,$2,'Review','/review')",&[Some(owner_workspace),Some(binding.tenant)]).unwrap();
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,owner_workspace,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+        let owner=owner_create::ensure(&config,&owner_create::Input{tenant:binding.tenant,workspace:owner_workspace,repository:binding.repository,pr:&selected},|_,_|Ok(())).unwrap();
         let original=c.query("SELECT metadata::text FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows;
         let listener=std::net::TcpListener::bind(address).unwrap();
         let branch=selected.branch.clone();
@@ -22423,20 +22425,29 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
                 write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
             }
         });
-        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
-        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())),Err(Error::Unavailable)));
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,owner_workspace,|_|Ok(()),|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,owner_workspace,|_|Ok(()),|_|Ok(())),Err(Error::Unavailable)));
         let mut checks=0;
-        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|{checks+=1;if checks==3{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,owner_workspace,|_|Ok(()),|_|{checks+=1;if checks==3{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
         assert_eq!(c.query("SELECT count(*)::text FROM forgejo_workflow_owner_reviews",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
         assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("5".into())]]);
-        let attached=attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())).unwrap();
-        assert!(attached.advanced);assert_eq!(attached.snapshot.revision,6);assert_eq!(attached.snapshot.state.active_task(),owner.task_id);
+        use codetether_api::postgres::forgejo_workflow_scheduler::{self as scheduler,ReviewOwner};
+        let routing=[ReviewOwner{number:Some(selected.number),workspace:owner_workspace}];
+        assert!(matches!(scheduler::tick_with_owners(&config,&binding,&target,None,&now,&routing,|_|Ok(()),|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+        let report=scheduler::tick_with_owners(&config,&binding,&target,None,&now,&routing,|_|Ok(()),|_|Ok(())).unwrap();
+        assert!(report.deferred.is_empty(),"{:?}",report.deferred);assert_eq!(report.advanced,1);
+        // Resume without admission routing: the durable association remains authoritative.
+        let tick_owner=||scheduler::tick_with_owners(&config,&binding,&target,None,&now,&[],
+            |row| {assert_eq!(row.get("id"),Some(&codetether_api::json::Value::String(binding.workspace.into())));Ok(())},
+            |row| {assert_eq!(row.get("id"),Some(&codetether_api::json::Value::String(owner_workspace.into())));Ok(())});
+        let attached=attach::attach(&config,&binding,&key,&target,owner_workspace,|_|Ok(()),|_|Ok(())).unwrap();
+        assert!(!attached.advanced);assert_eq!(attached.snapshot.revision,6);assert_eq!(attached.snapshot.state.active_task(),owner.task_id);
         server.join().unwrap();
-        let replay=attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())).unwrap();assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,6);
+        let replay=attach::attach(&config,&binding,&key,&target,owner_workspace,|_|Ok(()),|_|Ok(())).unwrap();assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,6);
         if std::env::var_os("FORGEJO_OWNER_CANCEL").is_some() {
             use codetether_api::postgres::{forgejo_workflow_owner_cancel as cancellation,forgejo_workflow_journal as journal};
             use codetether_api::forgejo::workflow::{Event,Phase,Status};
-            c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('owner-child',$1,$2,'Review','Review','running',jsonb_build_object('source','forgejo-webhook','workflow_stage','review_chunk','review_owner_id',$3::text,'review_attempt',1,'repo',$4::text,'pr_number',7,'pr_head_sha',$5::text))",&[Some(binding.tenant),Some(binding.workspace),Some(&owner.task_id),Some(binding.repository),Some(&selected.head_sha)]).unwrap();
+            c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('owner-child',$1,$2,'Review','Review','running',jsonb_build_object('source','forgejo-webhook','workflow_stage','review_chunk','review_owner_id',$3::text,'review_attempt',1,'repo',$4::text,'pr_number',7,'pr_head_sha',$5::text))",&[Some(binding.tenant),Some(owner_workspace),Some(&owner.task_id),Some(binding.repository),Some(&selected.head_sha)]).unwrap();
             c.query("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at) VALUES('owner-child-run','owner-child',$1,'running','worker',NOW()+interval '1 hour')",&[Some(binding.tenant)]).unwrap();
             c.query("INSERT INTO forgejo_review_chunk_admissions(tenant_id,owner_task_id,attempt,chunk_index,task_id,run_id,request) VALUES($1,$2,1,1,'owner-child','owner-child-run','{}')",&[Some(binding.tenant),Some(&owner.task_id)]).unwrap();
             let finished=std::env::var_os("FORGEJO_OWNER_CANCEL_FINISHED").is_some();
@@ -22457,8 +22468,9 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
             assert_eq!(c.query("SELECT status FROM tasks WHERE id='owner-child'",&[]).unwrap().rows,vec![vec![Some(if finished {"completed"}else{"pending"}.into())]]);
             assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows,vec![vec![Some(if finished {"completed"}else{"working"}.into())]]);
             assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("7".into())]]);
+            let report=tick_owner().unwrap();assert!(report.deferred.is_empty(),"{:?}",report.deferred);assert_eq!(report.advanced,1);
             let cancelled=cancellation::cancel(&config,&binding,&key,&now,|_|Ok(()),|_|Ok(())).unwrap();
-            assert!(cancelled.advanced);assert_eq!(cancelled.snapshot.revision,8);
+            assert!(!cancelled.advanced);assert_eq!(cancelled.snapshot.revision,8);
             assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status:Status::Cancelled,..}));
             assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='owner-child-run'",&[]).unwrap().rows,vec![vec![Some(if finished {"completed"}else{"cancelled"}.into()),None]]);
             assert!(!cancellation::cancel(&config,&binding,&key,&now,|_|Ok(()),|_|Ok(())).unwrap().advanced);
@@ -22468,7 +22480,7 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         assert_eq!(c.query("SELECT metadata::text FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows,original);
         assert_eq!(c.query("SELECT count(*)::text FROM task_runs",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
         c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{review_attempt}','2') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
-        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,owner_workspace,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
         use codetether_api::postgres::forgejo_workflow_owner_result as owner_result;
         c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{review_attempt}','1') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
         assert!(!owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
@@ -22483,13 +22495,16 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         let mut checks=0;
         assert!(matches!(owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
         assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("6".into())]]);
-        let observed=owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();assert!(observed.advanced);
+        assert!(matches!(scheduler::tick_with_owners(&config,&binding,&target,None,&now,&[],|_|Ok(()),|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+        let report=tick_owner().unwrap();assert!(report.deferred.is_empty(),"{:?}",report.deferred);assert_eq!(report.advanced,1);
+        let observed=owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();assert!(!observed.advanced);
         assert_eq!(observed.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::PublishReview{recovery_owner:true});
         assert!(!owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
         c.query("UPDATE tasks SET result='tampered evidence' WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
         assert!(matches!(owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
         c.query("UPDATE tasks SET result=$2 WHERE id=$1",&[Some(&owner.task_id),Some(&format!("{verdict}\n\nEvidence"))]).unwrap();
-        let published=owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();assert!(published.advanced);assert_eq!(published.snapshot.revision,8);
+        let report=tick_owner().unwrap();assert!(report.deferred.is_empty(),"{:?}",report.deferred);assert_eq!(report.advanced,1);
+        let published=owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();assert!(!published.advanced);assert_eq!(published.snapshot.revision,8);
         if blocked {assert_eq!(published.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Fix));}
         else {assert!(matches!(published.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));}
         assert!(!owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
@@ -22498,7 +22513,7 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
             assert_eq!(final_status::deliver(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
             c.query("UPDATE forgejo_workflow_owner_reviews SET owner_workspace_id='wrong'",&[]).unwrap();
             assert_eq!(final_status::deliver(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Forbidden));
-            c.query("UPDATE forgejo_workflow_owner_reviews SET owner_workspace_id=$1",&[Some(binding.workspace)]).unwrap();
+            c.query("UPDATE forgejo_workflow_owner_reviews SET owner_workspace_id=$1",&[Some(owner_workspace)]).unwrap();
             // A new shared-owner attempt must not invalidate the already
             // observed/published result of this workflow's pinned attempt.
             c.query("UPDATE tasks SET status='working',metadata=jsonb_set(metadata,'{review_attempt}','2') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();

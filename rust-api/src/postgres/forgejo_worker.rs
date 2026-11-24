@@ -196,7 +196,15 @@ impl Worker {
                         }
                         if stopped(&signal) {return;}
                         let Ok(now)=crate::timestamp::Timestamp::now_naive_utc() else {eprintln!("Forgejo workflow tick deferred: clock unavailable");continue;};
-                        match host.tick_forgejo_issue_workflows(&binding,&target,cursor.as_deref(),&now,&request) {
+                        use super::forgejo_workflow_scheduler::ReviewOwner;
+                        let owners:Vec<_>=config.repositories.iter()
+                            .filter(|review|review.tenant==job.tenant && review.repository==job.repository)
+                            .map(|review|ReviewOwner{number:None,workspace:&review.workspace})
+                            .chain(config.owners.iter()
+                                .filter(|review|review.tenant==job.tenant && review.repository==job.repository)
+                                .map(|review|ReviewOwner{number:Some(review.number),workspace:&review.workspace}))
+                            .collect();
+                        match host.tick_forgejo_issue_workflows_with_owners(&binding,&target,cursor.as_deref(),&now,&owners,&request) {
                             Ok(report)=>{
                                 *cursor=report.next;
                                 if report.prepared>0 || report.coded>0 || report.advanced>0 {eprintln!("Forgejo workflows: {} preparations and {} code tasks admitted, {} stages completed",report.prepared,report.coded,report.advanced);}

@@ -10661,3 +10661,24 @@ fallback. Changed gateways or configured clone URLs are rejected.
 
 This connects triage instructions to code execution. Parsing the resulting
 verdict and performing durable, authorized issue-closing effects remain pending.
+
+### Shared review scheduling for native issue workflows
+
+The native issue scheduler selects shared reviews from the publication file's
+existing `review_repositories` and `review_owners` entries. Entries must match
+the issue job's tenant and repository; explicit owners additionally match the
+resolved PR number. The review workspace may differ from the issue workspace.
+Both require authorization for the configured service identity. With no matching
+entry, the scheduler admits a direct review task. Overlapping matching routes
+are rejected.
+
+The independent owner worker creates and runs shared reviews. Issue workflows
+wait for that owner, then attach to its saved PR head and attempt. Subsequent
+scheduler ticks observe the owner's published decision, consume the review and
+status receipts, and advance the workflow. The saved association remains in use
+if admission routing later changes. Approved reviews can reach final status and
+completion-comment delivery through this scheduler.
+
+Cancellation supports unclaimed chunks and already-finished owners whose child
+runs are all terminal. It does not claim to terminate a running worker. Owner
+fix/recovery dispatch and active-worker cancellation remain migration gaps.

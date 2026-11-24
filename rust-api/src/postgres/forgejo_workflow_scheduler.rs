@@ -19,6 +19,24 @@ pub struct Report {
     pub advanced: u64,
     pub deferred: Vec<(String, Error)>,
 }
+/// Operator-selected shared review routing. None covers every PR in the repository.
+#[derive(Clone, Copy)]
+pub struct ReviewOwner<'a> {
+    pub number: Option<u64>,
+    pub workspace: &'a str,
+}
+fn owner_workspace<'a>(owners: &[ReviewOwner<'a>], number: u64) -> Result<Option<&'a str>, Error> {
+    let mut selected = None;
+    for owner in owners
+        .iter()
+        .filter(|owner| owner.number.is_none_or(|n| n == number))
+    {
+        if owner.workspace.is_empty() || selected.replace(owner.workspace).is_some() {
+            return Err(Error::Conflict);
+        }
+    }
+    Ok(selected)
+}
 /// Each call scans at most 32 receipts. Continue at `next`, then wrap to None.
 /// Discovery grants no authority: every action revalidates the current binding.
 pub fn tick(
@@ -28,6 +46,36 @@ pub fn tick(
     after: Option<&str>,
     now: &Timestamp,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Report, Error> {
+    // The compatibility entry point can resume owners in this same workspace.
+    let authorize = std::cell::RefCell::new(&mut authorize);
+    tick_with_owners(
+        config,
+        b,
+        target,
+        after,
+        now,
+        &[],
+        |row| authorize.borrow_mut()(row),
+        |row| {
+            if text(row, "id")? != Some(b.workspace) {
+                return Err(Error::Forbidden);
+            }
+            authorize.borrow_mut()(row)
+        },
+    )
+}
+/// Resume persisted owner associations independently of current admission routing.
+#[allow(clippy::too_many_arguments)]
+pub fn tick_with_owners(
+    config: &Config,
+    b: &Binding<'_>,
+    target: &super::forgejo_issue_plans::Target<'_>,
+    after: Option<&str>,
+    now: &Timestamp,
+    owners: &[ReviewOwner<'_>],
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    mut authorize_owner: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Report, Error> {
     if after.is_some_and(|s| s.len() > 2048 || s.contains('\0')) {
         return Err(Error::Invalid);
@@ -121,13 +169,26 @@ pub fn tick(
                     report.advanced += u64::from(admitted.created);
                 }
                 Phase::Dispatch(Stage::Review) => {
-                    super::forgejo_workflow_review_target::resolve(
+                    let pr = super::forgejo_workflow_review_target::resolve(
                         config,
                         b,
                         key,
                         target,
                         &mut authorize,
                     )?;
+                    if let Some(workspace) = owner_workspace(owners, pr.number)? {
+                        let attached = super::forgejo_workflow_owner_attach::attach(
+                            config,
+                            b,
+                            key,
+                            target,
+                            workspace,
+                            &mut authorize,
+                            &mut authorize_owner,
+                        )?;
+                        report.advanced += u64::from(attached.advanced);
+                        return Ok(());
+                    }
                     let admitted = super::forgejo_workflow_review_admission::admit(
                         config,
                         b,
@@ -175,12 +236,23 @@ pub fn tick(
                     }
                 }
                 Phase::Wait(Stage::Review) => {
-                    let result = super::forgejo_prepare_observation::observe_review(
-                        config,
-                        b,
-                        key,
-                        &mut authorize,
-                    )?;
+                    let result = if attached_owner(config, b, key, &current)? {
+                        super::forgejo_workflow_owner_result::observe(
+                            config,
+                            b,
+                            key,
+                            target,
+                            &mut authorize,
+                            &mut authorize_owner,
+                        )?
+                    } else {
+                        super::forgejo_prepare_observation::observe_review(
+                            config,
+                            b,
+                            key,
+                            &mut authorize,
+                        )?
+                    };
                     report.advanced += u64::from(result.advanced);
                     if !result.advanced {
                         let expired = super::forgejo_workflow_timer::expire_stage(
@@ -196,14 +268,26 @@ pub fn tick(
                     stage: stage @ (Stage::Prepare | Stage::Code | Stage::Review | Stage::Fix),
                     ..
                 } => {
-                    let result = super::forgejo_prepare_observation::cancel_pending(
-                        config,
-                        b,
-                        key,
-                        *stage,
-                        now,
-                        &mut authorize,
-                    )?;
+                    let result =
+                        if *stage == Stage::Review && attached_owner(config, b, key, &current)? {
+                            super::forgejo_workflow_owner_cancel::cancel(
+                                config,
+                                b,
+                                key,
+                                now,
+                                &mut authorize,
+                                &mut authorize_owner,
+                            )?
+                        } else {
+                            super::forgejo_prepare_observation::cancel_pending(
+                                config,
+                                b,
+                                key,
+                                *stage,
+                                now,
+                                &mut authorize,
+                            )?
+                        };
                     report.advanced += u64::from(result.advanced);
                 }
                 Phase::Triage => {
@@ -262,6 +346,19 @@ pub fn tick(
                     )?;
                     report.advanced += u64::from(result.advanced);
                 }
+                Phase::PublishReview {
+                    recovery_owner: true,
+                } => {
+                    let result = super::forgejo_workflow_owner_result::publish(
+                        config,
+                        b,
+                        key,
+                        target,
+                        &mut authorize,
+                        &mut authorize_owner,
+                    )?;
+                    report.advanced += u64::from(result.advanced);
+                }
                 Phase::AwaitRetry => {
                     let result = super::forgejo_workflow_timer::expire_retry(
                         config,
@@ -282,4 +379,50 @@ pub fn tick(
         }
     }
     Ok(report)
+}
+
+// Discovery only; each selected adapter rechecks and locks its authoritative state.
+fn attached_owner(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    snapshot: &journal::Snapshot,
+) -> Result<bool, Error> {
+    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    let link = one(
+        &mut c,
+        "SELECT to_jsonb(l) FROM forgejo_workflow_owner_reviews l WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4 AND owner_task_id=$5",
+        &[
+            Some(b.tenant),
+            Some(b.repository),
+            Some(key),
+            Some(snapshot.state.parent_task()),
+            Some(snapshot.state.active_task()),
+        ],
+    )?;
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::Unavailable)?;
+    Ok(link.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn owner_routing_is_explicit_and_unambiguous() {
+        let per_pr = ReviewOwner {
+            number: Some(7),
+            workspace: "review",
+        };
+        let all = ReviewOwner {
+            number: None,
+            workspace: "all",
+        };
+        assert_eq!(owner_workspace(&[], 7), Ok(None));
+        assert_eq!(owner_workspace(&[per_pr], 8), Ok(None));
+        assert_eq!(owner_workspace(&[per_pr], 7), Ok(Some("review")));
+        assert_eq!(owner_workspace(&[all], 8), Ok(Some("all")));
+        assert_eq!(owner_workspace(&[all, per_pr], 7), Err(Error::Conflict));
+        assert_eq!(owner_workspace(&[per_pr, per_pr], 7), Err(Error::Conflict));
+    }
 }

@@ -151,14 +151,37 @@ impl<A: Authenticate> Runtime<A> {
         now: &crate::timestamp::Timestamp,
         credential: &Request,
     ) -> Result<super::forgejo_workflow_scheduler::Report, Error> {
+        self.tick_forgejo_issue_workflows_with_owners(binding, target, after, now, &[], credential)
+    }
+
+    /// Shared owner admission uses operator routing; resumption uses saved associations.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_forgejo_issue_workflows_with_owners(
+        &self,
+        binding: &Binding<'_>,
+        target: &Target<'_>,
+        after: Option<&str>,
+        now: &crate::timestamp::Timestamp,
+        owners: &[super::forgejo_workflow_scheduler::ReviewOwner<'_>],
+        credential: &Request,
+    ) -> Result<super::forgejo_workflow_scheduler::Report, Error> {
         let subject = self.issue_subject(binding, credential)?;
-        super::forgejo_workflow_scheduler::tick(
+        super::forgejo_workflow_scheduler::tick_with_owners(
             &self.database,
             binding,
             target,
             after,
             now,
+            owners,
             |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+            |row| {
+                let workspace = text(row, "id")?.ok_or(Error::Forbidden)?;
+                let owner_binding = Binding {
+                    workspace,
+                    ..*binding
+                };
+                self.authorize_issue_workspace(&owner_binding, credential, &subject, row)
+            },
         )
     }
 

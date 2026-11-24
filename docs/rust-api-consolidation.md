@@ -4305,3 +4305,30 @@ race, rejection of active and queued children, late authorization rollback,
 result preservation and replay. The ordinary queued-owner cancellation fixture
 also passed. Strict Clippy passed for all targets. This adapter still awaits
 scheduler integration; active worker termination is separate unfinished work.
+
+### Shared reviews in the native workflow scheduler
+
+The issue worker now derives shared-review routing from the same tenant and
+repository entries in `review_repositories` and `review_owners` that drive the
+owner worker. Repository entries cover every PR; explicit owner entries cover
+only their PR number. Ambiguous matching entries reject dispatch. Without a
+matching entry, the workflow continues to admit a direct review.
+
+For selected PRs, review dispatch attaches the existing owner. A missing owner
+is deferred while the independent owner worker creates it. Once attached, the
+scheduler uses the persisted association to observe its decision, consume its
+publication receipt, and cancel unclaimed work. Resumption does not depend on
+retaining the original admission configuration. Both workspaces are authorized
+against the same pinned service identity on every operation.
+
+Owner fix/recovery dispatch and running-worker cancellation remain unfinished;
+this connects review admission, observation, publication and safe cancellation,
+not the complete owner recovery cycle.
+
+Validation: PostgreSQL scheduler tests passed with a separate review workspace
+for approved and blocked decisions, queued-owner cancellation, completed-owner
+cancellation, authorization rejection, and resumption without admission routing.
+The approved path reached Done through final status/comment delivery. The direct
+review regression and routing ambiguity unit test passed. Strict Clippy passed
+for all targets. Blocked-owner validation stops at fix dispatch; it does not
+claim that recovery execution is implemented.
