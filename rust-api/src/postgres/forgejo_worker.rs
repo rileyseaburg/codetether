@@ -43,6 +43,12 @@ impl Worker {
             let secret=config::read(&job.secret_file,65536).map_err(|_|"Forgejo remediation key unavailable")?;
             if secret.is_empty() {return Err("Forgejo remediation key is empty".into());}
         }
+        let mut status_subjects=Vec::new();
+        let mut status_cursors=vec![None::<String>;config.statuses.len()];
+        for job in &config.statuses {
+            let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo status credential rejected")?;
+            status_subjects.push(user.get("user_id").cloned().ok_or("Forgejo status identity missing")?);
+        }
         let mut issue_subjects=Vec::new();
         for job in &config.issues {
             let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo issue service credential rejected")?;
@@ -220,6 +226,28 @@ impl Worker {
                             }
                             Err(IssueError::Forbidden)=>{eprintln!("Forgejo workflow worker halted: authorization rejected");return;}
                             Err(error)=>eprintln!("Forgejo workflow scan deferred: {error:?}"),
+                        }
+                    }
+                    for ((job,subject),cursor) in config.statuses.iter().zip(&status_subjects).zip(&mut status_cursors) {
+                        if stopped(&signal) {return;}
+                        let Some(host)=runtime.upgrade() else {return;};
+                        let Ok(request)=credential(&config) else {eprintln!("Forgejo status worker halted: credential unavailable");return;};
+                        let Ok(user)=verified(&host,&request,&job.tenant) else {eprintln!("Forgejo status worker halted: credential rejected");return;};
+                        if user.get("user_id")!=Some(subject) {eprintln!("Forgejo status worker halted: identity changed");return;}
+                        let Ok(token)=token(&config) else {eprintln!("Forgejo status worker halted: token unavailable");return;};
+                        let Ok(status)=crate::forgejo::status_target::Client::new(config.address,&job.repository,&token) else {return;};
+                        let Ok(checkout)=crate::forgejo::issue_plan::Client::new(config.address,&job.repository,&job.clone_url,&token) else {return;};
+                        let Ok(now)=crate::timestamp::Timestamp::now_naive_utc() else {continue;};
+                        let binding=super::forgejo_issue_inbox::Binding{tenant:&job.tenant,repository:&job.repository,workspace:&job.workspace,worker:&job.worker,model:&job.model};
+                        let sources=super::forgejo_status_admission::Sources{enabled:true,status:&status,checkout:&checkout};
+                        match host.tick_forgejo_status(&binding,&sources,cursor.as_deref(),&now,&request) {
+                            Ok(report)=>{
+                                *cursor=report.next;
+                                if report.admitted>0 {eprintln!("Forgejo statuses: {} repairs admitted",report.admitted);}
+                                for (_,error) in report.deferred {eprintln!("Forgejo status deferred: {error:?}");}
+                            }
+                            Err(super::execution_claim::Error::Forbidden)=>{eprintln!("Forgejo status worker halted: authorization rejected");return;}
+                            Err(error)=>eprintln!("Forgejo status scan deferred: {error:?}"),
                         }
                     }
                     for ((job,subject),cursor) in config.remediations.iter().zip(&remediation_subjects).zip(&mut remediation_cursors) {

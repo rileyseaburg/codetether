@@ -28,7 +28,7 @@ impl IdentityVerifier for Verified {
 }
 
 impl<A: Authenticate> Runtime<A> {
-    fn issue_subject(&self, binding: &Binding<'_>, credential: &Request) -> Result<Value, Error> {
+    pub(super) fn issue_subject(&self, binding: &Binding<'_>, credential: &Request) -> Result<Value, Error> {
         super::forgejo_runtime::verified(self, credential, binding.tenant)
             .map_err(|_| Error::Forbidden)?
             .get("user_id")
@@ -36,7 +36,7 @@ impl<A: Authenticate> Runtime<A> {
             .ok_or(Error::Forbidden)
     }
 
-    fn authorize_issue_workspace(
+    pub(super) fn authorize_issue_workspace(
         &self,
         binding: &Binding<'_>,
         credential: &Request,

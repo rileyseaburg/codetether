@@ -446,3 +446,71 @@ fn status_admission_is_atomic_and_deduplicates_changed_diagnostics() {
     assert_eq!(c.query("SELECT agent_type,status,metadata->>'workflow_stage',metadata->>'git_branch' FROM tasks WHERE id=$1",&[Some(&child)]).unwrap().rows,
         vec![vec![Some("build".into()),Some("completed".into()),Some("fix".into()),Some("fix/ci".into())]]);
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn status_scheduler_admits_once_and_skips_completed_intake() {
+    use codetether_api::postgres::{
+        forgejo_status_admission::Sources, forgejo_status_scheduler::tick,
+    };
+    let db = Database::start_transport(true);
+    let config = usage::Config {
+        endpoint: db.endpoint(),
+        password: None,
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    codetether_api::migrations::run(
+        codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),
+        &codetether_api::migrations::bundled(),
+    )
+    .unwrap();
+    let mut c = db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('poll-status','poll-status'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('poll-workspace','poll-status','Poll','/poll')").unwrap();
+    let binding = Binding {
+        tenant: "poll-status",
+        repository: "owner/repo",
+        workspace: "poll-workspace",
+        worker: "worker",
+        model: "provider:model",
+    };
+    accept(&config, &binding, &event("failed"), true, |_| Ok(())).unwrap();
+    let (status, checkout, peer) = resolution_peer::admission(7);
+    let sources = Sources {
+        enabled: true,
+        status: &status,
+        checkout: &checkout,
+    };
+    let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let report = tick(&config, &binding, &sources, None, &now, |_| Ok(())).unwrap();
+    peer.join().unwrap();
+    assert_eq!(report.admitted, 1);
+    assert_eq!(report.reused, 0);
+    assert!(report.deferred.is_empty());
+    assert!(report.next.is_none());
+    // The peer has closed. A second tick must not need another provider read.
+    let report = tick(&config, &binding, &sources, None, &now, |_| Ok(())).unwrap();
+    assert_eq!(report.admitted + report.reused, 0);
+    assert!(report.deferred.is_empty());
+    let disabled = Sources {
+        enabled: false,
+        ..sources
+    };
+    assert!(matches!(
+        tick(&config, &binding, &disabled, None, &now, |_| panic!()),
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        tick(&config, &binding, &sources, None, &now, |_| Err(
+            Error::Forbidden
+        )),
+        Err(Error::Forbidden)
+    ));
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM forgejo_status_admissions", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("1".into())]]
+    );
+}

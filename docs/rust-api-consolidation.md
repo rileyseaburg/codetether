@@ -5065,3 +5065,30 @@ clone/build metadata, and the real native claim/completion database path.
 Completing preparation admitted exactly one build continuation; duplicate
 completion failed; the continuation was then claimed and completed. Strict
 all-target Clippy checks passed. No dependencies were added.
+
+### Enrolled status worker and service authorization
+
+`CODETETHER_FORGEJO_PUBLICATION_FILE` now accepts an optional
+`status_repositories` list. Each entry requires exactly `tenant_id`,
+`workspace_id`, `repository`, `worker`, `model`, and an authorized HTTPS
+`clone_url`. Duplicate repositories, global/pending workspaces and mismatched
+clone paths are rejected. Status entries count toward the existing global
+128-job limit. Issue and review enrollment do not enable status repairs.
+
+The owned Forgejo worker now polls these entries with bounded digest cursors.
+It pins each tenant's service subject at startup, reloads credentials and checks
+the subject before each tick, and stops on authorization loss. Runtime entry
+points reuse the same pinned-claims and workspace OPA checks as issue workflows.
+Each tick scans at most 32 pending receipts, admits or reconciles their native
+repair, and excludes already mapped logical repairs on later scans. Transient
+failures remain deferred; no polling transaction holds locks during network I/O.
+
+Webhook status intake still needs to select and match this explicit enrollment
+before the Python HTTP status branch can be removed. Existing Python enable
+flags do not implicitly enroll native status repairs.
+
+Validation: the configuration test passed for explicit opt-in, invalid clone
+paths, unsafe workspaces, unknown fields and duplicate repositories. PostgreSQL
+scheduler coverage passed through real native admission, then verified a second
+tick made no provider request and created no duplicate work. Disabled intake and
+authorization revocation were rejected. Strict all-target Clippy passed.

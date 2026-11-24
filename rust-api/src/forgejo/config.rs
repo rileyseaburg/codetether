@@ -1,5 +1,6 @@
 //! Operator-owned configuration; request/task metadata never supplies destinations.
 mod remediation;
+mod status;
 use crate::json::{self, Object, Value};
 use std::{
     fs::File,
@@ -60,6 +61,7 @@ pub(crate) struct IssueRepository {
     pub(crate) clone_url: String,
 }
 pub struct Config {
+    pub(crate) statuses: Vec<IssueRepository>,
     pub(crate) remediations: Vec<remediation::Repository>,
     pub(crate) issues: Vec<IssueRepository>,
     pub(crate) address: SocketAddr,
@@ -90,6 +92,7 @@ impl Config {
         let Value::Object(mut root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
         };
+        let status_rows = root.remove("status_repositories");
         let remediations = remediation::parse(root.remove("remediation_repositories"))?;
         let issue_rows = match root.remove("issue_repositories") {
             None => Vec::new(),
@@ -137,6 +140,7 @@ impl Config {
         if !address.ip().is_loopback() || address.port() == 0 {
             return Err(());
         }
+        let statuses = status::parse(status_rows, address)?;
         let forgejo_token = PathBuf::from(string(&root, "forgejo_token_file")?);
         let service_token = PathBuf::from(string(&root, "service_token_file")?);
         if !forgejo_token.is_absolute() || !service_token.is_absolute() {
@@ -149,7 +153,7 @@ impl Config {
         let Some(Value::Array(rows)) = root.get("bindings") else {
             return Err(());
         };
-        if (remediations.is_empty() && rows.is_empty() && issue_rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty() && task_jobs.is_empty()) || remediations.len()+issue_rows.len()+rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len()+task_jobs.len() > 128 {
+        if (statuses.is_empty() && remediations.is_empty() && rows.is_empty() && issue_rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty() && task_jobs.is_empty()) || statuses.len()+remediations.len()+issue_rows.len()+rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len()+task_jobs.len() > 128 {
             return Err(());
         }
         let mut issues = Vec::new();
@@ -343,6 +347,7 @@ impl Config {
             merges.push(AutoMerge{tenant,workspace,repository,review_workspace,api_base,required});
         }
         Ok(Self {
+            statuses,
             remediations,
             issues,
             address,
@@ -589,6 +594,25 @@ mod remediation_tests {
         let Value::Object(mut root)=json::parse(SOURCE).unwrap() else {panic!()};
         let Some(Value::Array(mut jobs))=root.remove("remediation_repositories") else {panic!()};
         jobs.push(jobs[0].clone());root.insert("remediation_repositories".into(),Value::Array(jobs));
+        assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+    const SOURCE:&str=r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/f","service_token_file":"/run/s","interval_seconds":5,"bindings":[],"status_repositories":[{"tenant_id":"t","workspace_id":"w","repository":"owner/repo","worker":"agent","model":"provider:model","clone_url":"https://forge.example/owner/repo.git"}]}"#;
+    #[test]
+    fn status_repairs_require_explicit_valid_enrollment() {
+        let c=Config::parse(SOURCE).unwrap();
+        assert_eq!(c.statuses.len(),1);assert!(c.issues.is_empty());
+        assert!(Config::parse(&SOURCE.replace("status_repositories","issue_repositories")).unwrap().statuses.is_empty());
+        for invalid in [SOURCE.replace("https://forge.example/owner/repo.git","https://forge.example/other/repo.git"),SOURCE.replace("\"workspace_id\":\"w\"","\"workspace_id\":\"global\""),SOURCE.replace("\"worker\":\"agent\"","\"worker\":\"agent\",\"enabled\":true")] {
+            assert!(Config::parse(&invalid).is_err());
+        }
+        let Value::Object(mut root)=json::parse(SOURCE).unwrap() else {panic!()};
+        let Some(Value::Array(mut rows))=root.remove("status_repositories") else {panic!()};
+        rows.push(rows[0].clone());root.insert("status_repositories".into(),Value::Array(rows));
         assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
     }
 }

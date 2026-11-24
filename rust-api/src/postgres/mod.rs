@@ -1171,3 +1171,6 @@ pub mod forgejo_status_inbox;
 pub mod forgejo_status_resolution;
 
 pub mod forgejo_status_admission;
+
+pub mod forgejo_status_scheduler;
+mod forgejo_status_runtime;
