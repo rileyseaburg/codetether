@@ -78,3 +78,44 @@ fn model_selection_and_metadata_match_python() {
         );
     }
 }
+
+#[test]
+fn qualified_model_references_keep_reasoning_suffixes() {
+    use codetether_api::routing::to_provider_model;
+    for value in [
+        "openai-codex/gpt-5.6-sol-fast:max",
+        "openai-codex:gpt-5.6-sol-fast:max",
+    ] {
+        let normalized = normalize_model_ref(value).unwrap();
+        assert_eq!(normalized, "openai-codex:gpt-5.6-sol-fast:max");
+        assert_eq!(
+            to_provider_model(&normalized),
+            "openai-codex/gpt-5.6-sol-fast:max"
+        );
+    }
+    let metadata = Object::new();
+    let (decision, enriched) = Config::default()
+        .select(Request {
+            prompt: "Fix a typo",
+            agent_type: "build",
+            file_count: 0,
+            metadata: &metadata,
+            model: None,
+            model_ref: Some("openai-codex/gpt-5.6-sol-fast:max"),
+            target_agent: None,
+            personality: None,
+        })
+        .unwrap();
+    assert_eq!(
+        decision.model_ref.as_deref(),
+        Some("openai-codex:gpt-5.6-sol-fast:max")
+    );
+    assert_eq!(
+        enriched["model"],
+        Value::String("openai-codex/gpt-5.6-sol-fast:max".into())
+    );
+    assert_eq!(
+        enriched["required_capabilities"],
+        Value::Array(vec![Value::String("persistent".into())])
+    );
+}

@@ -210,6 +210,11 @@ manual, personality, and automatic tier selection. No external models or workers
 were contacted. The bundled `src/routing/selectors.json` contains that same
 legacy selector map, not a recommendation of currently available models.
 
+The exact captured `task_orchestration.py` source has been retired along with
+its duplicate Python tests. These fixtures remain the compatibility evidence;
+`routing_selection` additionally verifies reasoning-qualified model references
+through selection and enriched task metadata.
+
 `dispatch.json` contains 155 captured `bridge.create_task` argument sets (or
 pre-creation errors) from `dispatch_cron_task` in `cron_dispatch.py`, blob
 `3d61ea46ee53762008eb3c25f1fe7d463d824b73`. The real helper functions and
@@ -239,6 +244,9 @@ additional cases call `normalize_capabilities` from `worker_claim_routing.py`
 (blob `259d36a363c90016d7b9d0242d013aca7943105e`). Clone helpers come from
 `task_routing.py` (blob `efced68a1faef67bbaf1b02bd47b543b0829196e`). No workers
 were connected, no tasks claimed, and no database queried during capture.
+
+The captured `task_routing.py` helper has been retired. Native worker-routing
+tests retain clone bootstrap and target-matching coverage through this fixture.
 
 `persona_scoping.json` captures 64 valid combinations of profile restrictions
 from `WorkerRegistry._enrich_task_with_persona_scoping` (`worker_sse.py`, blob

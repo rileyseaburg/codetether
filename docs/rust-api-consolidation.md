@@ -5556,3 +5556,24 @@ Validation: all four native retry tests (including the compatibility fixture),
 the focused PostgreSQL release test, and strict native Clippy pass. The separate
 legacy live-server verification script remains to be migrated; these checks do
 not claim deployed HTTP/identity coverage or full application cutover.
+
+### Retire Python task orchestration and worker-routing helpers
+
+Removed the unused `task_orchestration.py` and `task_routing.py` modules plus the
+two Python orchestration test files. Searches found no remaining application or
+tooling callers before removal. Their source blobs exactly match the retained
+native compatibility fixtures: orchestration
+`7db65e23ed6f01c89e3d2c331a205aef603c4dae` and worker helpers
+`efced68a1faef67bbaf1b02bd47b543b0829196e`.
+
+Native task preparation already calls the Rust routing policy. The retained
+suites cover complexity, tier limits, runtime capabilities, model/personality
+selection, configuration and worker eligibility. Added an explicit regression
+for reasoning-qualified model references through normalization and selected
+task metadata. `docs/operations/routing-policy.md` records the existing settings
+and native verification command. No provider dependencies were added.
+
+Validation: all nine tests across `routing`, `routing_selection`,
+`routing_config`, and `worker_routing` pass, as does strict native Clippy.
+This removes 872 Python lines; it does not establish deployed worker dispatch
+or complete the remaining application migration.
