@@ -4082,3 +4082,19 @@ scheduler-driven failed review POST, empty read-only reconciliation, recovery
 of the exact published review, stored review ID, transition to completed
 finalization and replay without further provider access.
 Strict Clippy passed for all targets.
+
+### Direct workflow fix admission
+
+The native scheduler now admits a fix after a confirmed request for changes.
+Review and fix admission share the tenant lock, workspace and budget checks,
+task/run creation, and atomic Dispatched event. Fix admission checks the saved
+PR head against Forgejo, requires the delivered review receipt to match the
+current evidence, and applies the existing per-head fix history limit.
+Replaying admission returns the existing task/run without contacting Forgejo.
+Fix completion observation, owner review orchestration, missing-PR publication,
+and running-worker termination remain migration work.
+
+Validation: PostgreSQL workflow integration passed for both APPROVED and
+CHANGES_REQUESTED publication. The fix case covers a changed PR head, late
+authorization rollback, scheduler admission and replay with no duplicate task.
+Strict Clippy passed for all targets.

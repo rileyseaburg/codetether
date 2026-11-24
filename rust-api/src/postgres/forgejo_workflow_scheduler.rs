@@ -109,6 +109,17 @@ pub fn tick(
                     )?;
                     report.coded += u64::from(result.created);
                 }
+                Phase::Dispatch(Stage::Fix) => {
+                    let admitted = super::forgejo_workflow_review_admission::admit_fix(
+                        config,
+                        b,
+                        key,
+                        target,
+                        now,
+                        &mut authorize,
+                    )?;
+                    report.advanced += u64::from(admitted.created);
+                }
                 Phase::Dispatch(Stage::Review) => {
                     super::forgejo_workflow_review_target::resolve(
                         config,

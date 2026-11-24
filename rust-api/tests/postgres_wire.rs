@@ -22325,7 +22325,10 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert_eq!(c.query("SELECT agent_type,metadata->>'pr_head_sha',metadata->>'parent_task_id',metadata->>'native_workflow_receipt' FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("review".into()),Some("b".repeat(40)),Some(code.task.clone()),Some(key.clone())]]);
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap().rows,vec![vec![Some("queued".into())]]);
     assert!(!observation::observe_review(&config,&binding,&key,|_|Ok(())).unwrap().advanced);
-    c.query("UPDATE tasks SET status='completed',result='FINAL VERDICT: APPROVED' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    let fix_cycle=std::env::var_os("FORGEJO_FIX_CYCLE").is_some();
+    let review_result=if fix_cycle {"FINAL VERDICT: CHANGES_REQUESTED"} else {"FINAL VERDICT: APPROVED"};
+    let review_event=if fix_cycle {"REQUEST_CHANGES"} else {"APPROVED"};
+    c.query("UPDATE tasks SET status='completed',result=$2 WHERE id=$1",&[Some(&admitted.task),Some(review_result)]).unwrap();
     assert_eq!(observation::observe_review(&config,&binding,&key,|_|Ok(())),Err(Error::Conflict));
     c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{pr_head_sha}','\"cccccccccccccccccccccccccccccccccccccccc\"') WHERE id=$1",&[Some(&admitted.task)]).unwrap();
@@ -22338,16 +22341,16 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let reviewed=observation::observe_review(&config,&binding,&key,|_|Ok(())).unwrap();
     assert!(!reviewed.advanced);assert_eq!(reviewed.snapshot.revision,7);
     assert_eq!(reviewed.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::PublishReview{recovery_owner:false});
-    assert_eq!(c.query("SELECT payload->>3,payload->>4 FROM forgejo_workflow_events WHERE event_id='review-terminal:1:0'",&[]).unwrap().rows,vec![vec![Some("approved".into()),Some("false".into())]]);
+    assert_eq!(c.query("SELECT payload->>3,payload->>4 FROM forgejo_workflow_events WHERE event_id='review-terminal:1:0'",&[]).unwrap().rows,vec![vec![Some(if fix_cycle {"changes_requested"} else {"approved"}.into()),Some("false".into())]]);
     use codetether_api::postgres::forgejo_workflow_review_publication as review_publication;
-    c.query("UPDATE tasks SET result='FINAL VERDICT: CHANGES_REQUESTED' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    c.query("UPDATE tasks SET result=$2 WHERE id=$1",&[Some(&admitted.task),Some(if fix_cycle {"FINAL VERDICT: APPROVED"} else {"FINAL VERDICT: CHANGES_REQUESTED"})]).unwrap();
     assert_eq!(review_publication::publish(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Conflict));
-    c.query("UPDATE tasks SET result='FINAL VERDICT: APPROVED' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    c.query("UPDATE tasks SET result=$2 WHERE id=$1",&[Some(&admitted.task),Some(review_result)]).unwrap();
     let listener=std::net::TcpListener::bind(address).unwrap();
-    let expected=codetether_api::forgejo::pull_reviews::PullReview::new(&admitted.task,&"b".repeat(40),"FINAL VERDICT: APPROVED","").unwrap().body().to_owned();
+    let expected=codetether_api::forgejo::pull_reviews::PullReview::new(&admitted.task,&"b".repeat(40),review_result,"").unwrap().body().to_owned();
     let publication_server=std::thread::spawn(move || {
         let found=codetether_api::json::encode(&codetether_api::json::Value::Array(vec![codetether_api::json::Value::Object(codetether_api::json::Object::from([
-            ("id".into(),91_u64.into()),("body".into(),codetether_api::json::Value::String(expected.clone())),("commit_id".into(),codetether_api::json::Value::String("b".repeat(40))),("state".into(),codetether_api::json::Value::String("APPROVED".into()))
+            ("id".into(),91_u64.into()),("body".into(),codetether_api::json::Value::String(expected.clone())),("commit_id".into(),codetether_api::json::Value::String("b".repeat(40))),("state".into(),codetether_api::json::Value::String(review_event.into()))
         ]))]));
         for (method,path,status,body) in [
             ("GET","/api/v1/repos/owner/repo/pulls/7/reviews?page=1&limit=50",200,"[]"),
@@ -22360,7 +22363,7 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
             let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.target,path);assert_eq!(request.method,method);
             if method=="POST" {
                 let codetether_api::json::Value::Object(payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
-                assert_eq!(payload["body"],codetether_api::json::Value::String(expected.clone()));assert_eq!(payload["event"],codetether_api::json::Value::String("APPROVED".into()));
+                assert_eq!(payload["body"],codetether_api::json::Value::String(expected.clone()));assert_eq!(payload["event"],codetether_api::json::Value::String(review_event.into()));
             }
             write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
         }
@@ -22374,8 +22377,32 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());publication_server.join().unwrap();
     let published=review_publication::publish(&config,&binding,&key,&target,|_|Ok(())).unwrap();
     assert!(!published.advanced);assert_eq!(published.snapshot.revision,8);
-    assert!(matches!(published.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));
+    if !fix_cycle {assert!(matches!(published.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));}
     assert_eq!(c.query("SELECT review_id::text FROM forgejo_review_deliveries WHERE task_id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("91".into())]]);
+    if fix_cycle {
+        use codetether_api::forgejo::workflow::{Phase,Stage};
+        assert_eq!(published.snapshot.state.phase(),&Phase::Dispatch(Stage::Fix));
+        let branch=plan.work_branch.clone();
+        let listener=std::net::TcpListener::bind(address).unwrap();
+        let server=std::thread::spawn(move || {
+            for head in ["c", "b", "b"] {
+                let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();
+                assert_eq!(request.method,"GET");assert_eq!(request.target,"/api/v1/repos/owner/repo/pulls/7");
+                let body=format!(r#"{{"number":7,"state":"open","title":"Fix","body":"","html_url":"https://forgejo.test/owner/repo/pulls/7","head":{{"sha":"{}","ref":"{}","repo":{{"full_name":"owner/repo"}}}}}}"#,head.repeat(40),branch);
+                write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        assert_eq!(review_admission::admit_fix(&config,&binding,&key,&target,&now,|_|Ok(())),Err(Error::Conflict));
+        let mut checks=0;
+        assert_eq!(review_admission::admit_fix(&config,&binding,&key,&target,&now,|_|{checks+=1;if checks==5{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+        assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("3".into())]]);
+        let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());server.join().unwrap();
+        let fix=review_admission::admit_fix(&config,&binding,&key,&target,&now,|_|Ok(())).unwrap();assert!(!fix.created);
+        assert_eq!(c.query("SELECT agent_type,metadata->>'parent_task_id',metadata->>'pr_head_sha',metadata->>'fix_attempt' FROM tasks WHERE id=$1",&[Some(&fix.task)]).unwrap().rows,vec![vec![Some("build".into()),Some(admitted.task.clone()),Some("b".repeat(40)),Some("1".into())]]);
+    }
+
 
 
 
