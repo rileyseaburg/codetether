@@ -23735,3 +23735,35 @@ fn native_rls_diagnostic_reports_missing_enabled_forced_and_policy_counts() {
     assert_eq!(inspect()["enabled"], Value::Bool(false));
     assert_eq!(connection.query("SELECT id::text FROM workers", &[]).unwrap().rows, vec![vec![Some("7".into())]]);
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn native_rls_enablement_is_atomic_and_repeatable() {
+    use codetether_api::postgres::usage::Endpoint;
+    let db = Database::start_transport(true);
+    let Endpoint::Tcp(address) = db.endpoint() else { panic!("TCP") };
+    let invoke = |enable: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_codetether-migrate"));
+        cmd.env_clear().env("DATABASE_URL", format!("postgresql://postgres@{address}/postgres")).arg("--json");
+        if enable { cmd.arg("--enable-rls"); }
+        cmd.output().unwrap()
+    };
+    let initial = invoke(false);
+    assert!(initial.status.success(), "{}", String::from_utf8_lossy(&initial.stderr));
+    let mut connection = db.connect();
+    connection.batch("DROP VIEW IF EXISTS rls_status; CREATE VIEW rls_status AS SELECT 7 AS sentinel; ALTER TABLE workers DISABLE ROW LEVEL SECURITY;").unwrap();
+    let failed = invoke(true);
+    assert!(!failed.status.success());
+    assert!(failed.stdout.is_empty());
+    assert_eq!(connection.query("SELECT sentinel::text FROM rls_status", &[]).unwrap().rows[0][0].as_deref(), Some("7"));
+    assert_eq!(connection.query("SELECT relrowsecurity::text FROM pg_class WHERE oid='workers'::regclass", &[]).unwrap().rows[0][0].as_deref(), Some("false"));
+    assert_eq!(connection.query("SELECT count(*)::text FROM schema_migrations WHERE migration_name='enable_rls'", &[]).unwrap().rows[0][0].as_deref(), Some("0"));
+    connection.batch("DROP VIEW rls_status; CREATE TABLE rls_preservation_fixture(id integer); INSERT INTO rls_preservation_fixture VALUES (7);").unwrap();
+    for _ in 0..2 {
+        let applied = invoke(true);
+        assert!(applied.status.success(), "{}", String::from_utf8_lossy(&applied.stderr));
+        assert_eq!(connection.query("SELECT count(*)::text FROM rls_status WHERE tablename IN ('workers','workspaces','tasks','sessions') AND rls_enabled", &[]).unwrap().rows[0][0].as_deref(), Some("4"));
+        assert_eq!(connection.query("SELECT count(*)::text FROM schema_migrations WHERE migration_name='enable_rls'", &[]).unwrap().rows[0][0].as_deref(), Some("1"));
+        assert_eq!(connection.query("SELECT id::text FROM rls_preservation_fixture", &[]).unwrap().rows[0][0].as_deref(), Some("7"));
+    }
+}

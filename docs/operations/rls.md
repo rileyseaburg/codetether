@@ -31,3 +31,19 @@ The explicit administrative SQL in `rust-api/migrations/enable_rls.sql` and
 Remaining Python workflows use `database.tenant_scope` and `admin_scope`;
 `run_server.py` still uses `db_enable_rls` and `init_rls_config` for its legacy
 startup option. Those active helpers remain until their callers migrate.
+
+Explicit enablement now runs through Rust:
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-migrate -- --enable-rls --json
+```
+
+This first applies pending numbered migrations, then applies the retained
+`enable_rls.sql` policy in one transaction under the schema advisory lock.
+Failure rolls back the enablement transaction; earlier numbered migrations
+remain committed. A commit transport failure reports an unknown outcome and
+is not automatically retried. Enablement remains opt-in and preserves the
+legacy policy semantics, including null-tenant allowances and administrator
+bypass. The legacy `run_server.py --enable-rls` flag delegates to this command;
+a failed requested enablement now stops startup.

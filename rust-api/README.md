@@ -10818,3 +10818,9 @@ at `POST /v1/worker/tasks/cancellation-ack`, including after lease expiry. This
 requires the exact recorded request ID and run generation. See the
 [worker cancellation contract](../docs/worker-cancellation.md). Agent-side
 consumption and execution termination are still pending integration.
+
+`codetether-migrate --enable-rls` explicitly applies the retained legacy RLS
+policy after numbered migrations, with an atomic enablement transaction and
+the shared schema lock. It can be combined with `--json`. See
+[the RLS operations guide](../docs/operations/rls.md) for semantics and failure
+handling. Normal migrations do not implicitly enable this legacy policy.

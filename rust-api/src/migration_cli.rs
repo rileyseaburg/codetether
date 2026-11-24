@@ -14,6 +14,7 @@ struct Options {
     env_file: Option<PathBuf>,
     help: bool,
     json: bool,
+    enable_rls: bool,
 }
 impl Options {
     fn parse(args: Vec<String>) -> Result<Self, String> {
@@ -23,6 +24,7 @@ impl Options {
             match arg.as_str() {
                 "--help" | "-h" => options.help = true,
                 "--json" if !options.json => options.json = true,
+                "--enable-rls" if !options.enable_rls => options.enable_rls = true,
                 "--dev" if !options.dev => options.dev = true,
                 "--prod" if !options.prod => options.prod = true,
                 "--create" if !options.create => options.create = true,
@@ -53,7 +55,7 @@ pub fn run(args: Vec<String>) -> Result<(), String> {
     let options = Options::parse(args)?;
     if options.help {
         println!(
-            "Usage: codetether-migrate [--dev | --prod] [--create] [--url URL] [--env-file PATH] [--json]\n--json emits applied/skipped migration names after success; failures use stderr and a nonzero exit.\nReads DATABASE_URL then A2A_DATABASE_URL; exported variables override .env values.\nDefault env file: .env in the current directory. --dev/--prod select a2a_server_dev/a2a_server only when the configured name matches either name.\nLocal PostgreSQL only (Unix socket or loopback TCP); no TLS. Does not require API authentication configuration."
+            "Usage: codetether-migrate [--dev | --prod] [--create] [--url URL] [--env-file PATH] [--json] [--enable-rls]\n--enable-rls explicitly applies the legacy administrator RLS policy after migrations.\n--json emits applied/skipped migration names after success; failures use stderr and a nonzero exit.\nReads DATABASE_URL then A2A_DATABASE_URL; exported variables override .env values.\nDefault env file: .env in the current directory. --dev/--prod select a2a_server_dev/a2a_server only when the configured name matches either name.\nLocal PostgreSQL only (Unix socket or loopback TCP); no TLS. Does not require API authentication configuration."
         );
         return Ok(());
     }
@@ -77,6 +79,9 @@ pub fn run(args: Vec<String>) -> Result<(), String> {
         .map_err(|_| "database connection failed")?;
     let report = migrations::run(database, &migrations::bundled())
         .map_err(|_| "database migration failed")?;
+    if options.enable_rls {
+        postgres::rls_admin::enable(&config).map_err(str::to_owned)?;
+    }
     if options.json {
         use crate::json::{self, Object, Value};
         let names =
@@ -234,6 +239,7 @@ mod tests {
             vec!["--url"],
             vec!["--create", "--create"],
             vec!["--json", "--json"],
+            vec!["--enable-rls", "--enable-rls"],
             vec!["private-sentinel"],
         ] {
             let error = Options::parse(args.into_iter().map(str::to_owned).collect())

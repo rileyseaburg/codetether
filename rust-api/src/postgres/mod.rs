@@ -1197,3 +1197,5 @@ pub mod forgejo_owner_control;
 pub mod forgejo_legacy_cancel;
 
 pub mod forgejo_legacy_cancel_http;
+
+pub mod rls_admin;

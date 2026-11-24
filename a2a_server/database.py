@@ -678,46 +678,12 @@ async def db_run_migrations(
 
 
 async def db_enable_rls() -> Dict[str, Any]:
-    """Enable RLS by running the enable_rls.sql migration.
+    """Explicitly enable legacy RLS through the native administrator command."""
+    from .native_migrations import run
 
-    This enables Row-Level Security on all tenant-scoped tables:
-    - workers
-    - workspaces
-    - tasks
-    - sessions
-    - rbac_user_roles
-
-    Returns:
-        Dict with migration result
-    """
-    from pathlib import Path
-
-    migrations_path = Path(__file__).parent / 'migrations'
-    enable_rls_file = migrations_path / 'enable_rls.sql'
-
-    if not enable_rls_file.exists():
-        return {
-            'status': 'error',
-            'message': f'RLS migration not found: {enable_rls_file}',
-        }
-
-    pool = await get_pool()
-    if not pool:
-        return {'status': 'error', 'message': 'Database pool not available'}
-
-    try:
-        async with pool.acquire() as conn:
-            sql_content = enable_rls_file.read_text()
-            await conn.execute(sql_content)
-
-        logger.info('RLS enabled successfully')
-        return {
-            'status': 'success',
-            'message': 'RLS enabled on all tenant-scoped tables',
-        }
-    except Exception as e:
-        logger.error(f'Failed to enable RLS: {e}')
-        return {'status': 'error', 'message': str(e)}
+    async with _schema_lock:
+        await run(DATABASE_URL, enable_rls=True)
+    return {'status': 'success', 'message': 'Legacy RLS policy enabled by native migrator'}
 
 
 def init_rls_config() -> None:

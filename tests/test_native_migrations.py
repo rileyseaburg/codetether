@@ -99,3 +99,14 @@ async def test_missing_binary_has_safe_actionable_error(monkeypatch):
         await native.run('private-sentinel')
     assert 'CODETETHER_MIGRATE_BIN' in str(error.value)
     assert 'private-sentinel' not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_rls_is_explicit_and_failure_propagates(monkeypatch):
+    process = Process(b'{"applied":[],"skipped":[],"failed":[]}', status=1)
+    spawn = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
+    monkeypatch.setenv('CODETETHER_MIGRATE_BIN', '/fixture/migrate')
+    with pytest.raises(RuntimeError):
+        await native.run('unused', enable_rls=True)
+    assert spawn.call_args.args == ('/fixture/migrate', '--json', '--enable-rls')

@@ -66,14 +66,9 @@ async def run_server(args):
         from a2a_server.database import db_enable_rls, init_rls_config
 
         result = await db_enable_rls()
-        if result['status'] == 'success':
-            print(f'✓ {result["message"]}')
-            # Enable RLS in the application
-            os.environ['RLS_ENABLED'] = 'true'
-            init_rls_config()
-        else:
-            print(f'✗ Failed to enable RLS: {result["message"]}')
-            print('  Continuing without RLS...')
+        print(f'✓ {result["message"]}')
+        os.environ['RLS_ENABLED'] = 'true'
+        init_rls_config()
 
     server = await create_server(
         agent_name=args.name,

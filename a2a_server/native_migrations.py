@@ -40,11 +40,12 @@ def _report(raw: bytes) -> dict:
         raise RuntimeError('Native migrator returned an invalid report') from None
 
 
-async def run(database_url: str) -> dict:
+async def run(database_url: str, *, enable_rls: bool = False) -> dict:
     """Run without a shell, keep credentials out of arguments, and reap on failure."""
+    args = ['--json'] + (['--enable-rls'] if enable_rls else [])
     try:
         process = await asyncio.create_subprocess_exec(
-            _executable(), '--json',
+            _executable(), *args,
             env={**os.environ, 'DATABASE_URL': database_url},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
