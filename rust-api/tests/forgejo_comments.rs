@@ -277,3 +277,107 @@ fn triage_post_requires_exact_receipt() {
         server.join().unwrap();
     }
 }
+
+fn finished_workflow() -> codetether_api::forgejo::workflow::State {
+    use codetether_api::forgejo::workflow::{Event, State, Status, Verdict};
+    let mut state = State::new(false, false);
+    state.apply(Event::Dispatched("prepare-1".into())).unwrap();
+    state
+        .apply(Event::Terminal {
+            task: "prepare-1".into(),
+            status: Status::Completed,
+            verdict: Verdict::Unknown,
+            review_owner: false,
+        })
+        .unwrap();
+    state.apply(Event::Dispatched("code-1".into())).unwrap();
+    state
+        .apply(Event::Terminal {
+            task: "code-1".into(),
+            status: Status::Failed,
+            verdict: Verdict::Unknown,
+            review_owner: false,
+        })
+        .unwrap();
+    state
+}
+#[test]
+fn workflow_completion_explains_failure_and_preserves_marker() {
+    use codetether_api::forgejo::{
+        comments::WorkflowComment,
+        workflow::{Event, State},
+    };
+    let state = finished_workflow();
+    let comment = WorkflowComment::new(42, &state).unwrap();
+    assert!(comment.body().contains("status `failed`"));
+    assert!(
+        comment
+            .body()
+            .contains("The implementation task did not complete.")
+    );
+    assert!(comment.body().contains("Completed stages: prepare."));
+    assert!(comment.body().contains("Last CodeTether task: `code-1`."));
+    assert!(
+        comment
+            .body()
+            .ends_with("<!-- codetether-temporal:42:1 -->")
+    );
+    assert_eq!(
+        WorkflowComment::from_recorded(42, 1, comment.body())
+            .unwrap()
+            .body(),
+        comment.body()
+    );
+    assert!(WorkflowComment::from_recorded(42, 2, comment.body()).is_err());
+    assert!(WorkflowComment::new(0, &state).is_err());
+    assert!(WorkflowComment::new(42, &State::new(false, false)).is_err());
+    let mut state = State::new(false, false);
+    state
+        .apply(Event::ActivityFailed(
+            "private exception token=synthetic".into(),
+        ))
+        .unwrap();
+    let comment = WorkflowComment::new(42, &state).unwrap();
+    assert!(!comment.body().contains("synthetic"));
+    assert!(comment.body().contains("The workflow did not complete."));
+}
+#[test]
+fn workflow_completion_delivery_requires_exact_saved_text() {
+    use codetether_api::forgejo::comments::WorkflowComment;
+    let comment = WorkflowComment::new(42, &finished_workflow()).unwrap();
+    let (client, server) = serve_body(
+        vec![(
+            "/api/v1/repos/owner/repo%20name/issues/9/comments".into(),
+            201,
+            row(99, comment.body()),
+        )],
+        comment.body().into(),
+    );
+    assert_eq!(
+        client.create_workflow_comment(9, &comment, || Ok(())),
+        Ok(99)
+    );
+    server.join().unwrap();
+    let (client, server) = serve(vec![
+        (path(1), 200, Value::Array(vec![row(99, comment.body())])),
+        (path(2), 200, Value::Array(vec![])),
+    ]);
+    assert_eq!(
+        client.find_workflow_comment(9, &comment, || Ok(())),
+        Ok(Some(99))
+    );
+    server.join().unwrap();
+    let (client, server) = serve(vec![(
+        path(1),
+        200,
+        Value::Array(vec![row(
+            99,
+            "changed\n\n<!-- codetether-temporal:42:1 -->",
+        )]),
+    )]);
+    assert_eq!(
+        client.find_workflow_comment(9, &comment, || Ok(())),
+        Err(Error::Unavailable)
+    );
+    server.join().unwrap();
+}

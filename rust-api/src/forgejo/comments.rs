@@ -236,3 +236,6 @@ impl Client {
             .ok_or(Error::OutcomeUnknown)
     }
 }
+
+mod workflow;
+pub use workflow::WorkflowComment;

@@ -3886,3 +3886,20 @@ It exercises scheduler-driven status publication, one failed PATCH followed by
 read-only reconciliation, local confirmed replay, denied authorization, changed
 destination rejection, and retention of the Finalize phase pending its comment.
 Strict Clippy passed for all targets.
+
+### Native workflow completion explanations
+
+Added workflow completion comments rendered only from a Finalize-phase state.
+They preserve the deployed `codetether-temporal:<task>:<attempt>` marker while
+describing the native workflow without calling it Temporal. Failed outcomes
+include the legacy fixed explanations, completed stages and last task ID.
+Unrecognized errors are only echoed when they are bounded identifier strings;
+other exception text is replaced with a generic explanation. Saved comment
+bodies can be restored across template changes. Delivery and reconciliation use
+the existing bounded comment transport and require an exact body match.
+
+Eleven comment tests passed, including workflow failure rendering, marker and
+attempt validation, suppression of raw exception text, successful submission,
+exact reconciliation and rejection of altered explanations. Persistence of the
+completion comment and the final workflow transition remain to be connected.
+Strict Clippy passed for all targets.
