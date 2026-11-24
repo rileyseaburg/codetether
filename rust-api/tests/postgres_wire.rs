@@ -23362,4 +23362,44 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     let state=journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap();assert_eq!(state.revision,1);assert_eq!(state.state.phase(),&Phase::Wait(Stage::Remediate));assert_eq!(state.state.active_task(),admitted.task);
     let rows=c.query("SELECT t.status,r.status,t.metadata->>'resume_session_id',t.metadata->>'context_id',t.metadata->>'provenance_verified',t.metadata->>'preserve_session_workspace',r.target_agent_name,r.priority::text,r.task_timeout_seconds::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows;
     assert_eq!(rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("author-session".into()),Some(request.conversation_id()),Some("true".into()),Some("true".into()),Some(agent.into()),Some("500".into()),Some("604800".into())]]);
+    use codetether_api::postgres::forgejo_prepare_observation::{observe_remediation,cancel_pending};
+    use codetether_api::forgejo::workflow::{Event,Status};
+    assert!(!observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{resume_session_id}','\"other-session\"'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(observe_remediation(&config,&binding,request.head(),|_|Ok(())),Err(Error::Conflict));
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{resume_session_id}','\"author-session\"'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    if std::env::var_os("FORGEJO_REMEDIATION_CANCEL").is_some() {
+        journal::advance_remediation(&config,&binding,request.head(),Some(journal::Delivery{id:"cancel",expected_revision:1,event:&Event::Cancel}),|_|Ok(())).unwrap();
+        c.query("UPDATE task_runs SET lease_owner='worker' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+        assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+        c.query("UPDATE task_runs SET lease_owner=NULL,status='running' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+        c.query("UPDATE tasks SET status='running' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+        assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+        c.query("UPDATE task_runs SET status='queued' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+        c.query("UPDATE tasks SET status='pending' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+        let mut checks=0;
+        assert_eq!(cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("pending".into())]]);
+        let cancelled=cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap();assert!(cancelled.advanced);
+        assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status:Status::Cancelled,..}));assert_eq!(cancelled.snapshot.revision,3);
+        assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("cancelled".into())]]);
+        assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+        return;
+    }
+    let failed=std::env::var_os("FORGEJO_REMEDIATION_FAILED").is_some();
+    let terminal=if failed {"failed"} else {"completed"};
+    c.query("UPDATE tasks SET status=$2,result='worker result' WHERE id=$1",&[Some(&admitted.task),Some(terminal)]).unwrap();
+    assert_eq!(observe_remediation(&config,&binding,request.head(),|_|Ok(())),Err(Error::Conflict));
+    c.query("UPDATE task_runs SET status=$2 WHERE id=$1",&[Some(&admitted.run),Some(terminal)]).unwrap();
+    c.query("INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('remediation-extra',$1,'tenant','queued')",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(observe_remediation(&config,&binding,request.head(),|_|Ok(())),Err(Error::Conflict));
+    c.batch("DELETE FROM task_runs WHERE id='remediation-extra'").unwrap();
+    let before=c.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows;
+    let mut checks=0;
+    assert_eq!(observe_remediation(&config,&binding,request.head(),|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,1);
+    let observed=observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(observed.advanced);assert_eq!(observed.snapshot.revision,2);
+    assert!(matches!(observed.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if failed {Status::Failed} else {Status::Completed}));
+    assert!(!observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
+    assert_eq!(c.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,before);
 }

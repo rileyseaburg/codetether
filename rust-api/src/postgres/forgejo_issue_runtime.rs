@@ -256,6 +256,42 @@ impl<A: Authenticate> Runtime<A> {
         )
     }
 
+    /// Observe the admitted author-session task and its exact execution run.
+    pub fn observe_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        head: &str,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_observation::Observed, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_prepare_observation::observe_remediation(
+            &self.database,
+            binding,
+            head,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
+    /// Cancel remediation only after the workflow requests cancellation and
+    /// the exact run is unclaimed or already terminal.
+    pub fn cancel_pending_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        head: &str,
+        now: &crate::timestamp::Timestamp,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_observation::Observed, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_prepare_observation::cancel_pending(
+            &self.database,
+            binding,
+            head,
+            crate::forgejo::workflow::Stage::Remediate,
+            now,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
     /// Observe the admitted code task/run and commit its terminal event.
     pub fn observe_forgejo_code(
         &self,

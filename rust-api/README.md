@@ -10732,4 +10732,6 @@ as request data. Remote task creation persists its exact payload and key before
 POST, repeats fresh verification, and reuses confirmed receipts. Unknown
 outcomes retain the same retry intent. Native admission now queues an author-session
 build run and records its dispatch in the shared workflow journal atomically.
-Observation, finalization, scheduler integration and HTTP routing remain unfinished.
+Observation now verifies the admitted task/run and saved session claims before
+advancing to finalization; cancellation can stop an unclaimed queued run.
+Finalization delivery, timers, scheduler integration and HTTP routing remain unfinished.

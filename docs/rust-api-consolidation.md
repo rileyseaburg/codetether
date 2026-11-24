@@ -4713,3 +4713,29 @@ checks confirmed creation before journal initialization, source separation,
 late-authorization rollback of tasks and events, a single queued run on replay,
 and preserved session/conversation/priority/timeout metadata. Strict Clippy
 passed for all targets.
+
+### Remediation outcome observation and queued cancellation
+
+The shared direct-stage observer now handles remediation. It verifies the
+admitted task/run identities, tenant/workspace, remote task, workflow attempt,
+model, target worker and saved author/session/checklist metadata. Completed or
+failed task records advance the workflow only when the exact run agrees and
+no other queued/running/input-waiting run remains. The observer preserves the
+task result and moves the workflow into its existing finalization phase.
+
+The same path supports cancellation after a workflow cancel request. It can
+cancel the exact unclaimed queued run atomically with the workflow event and
+audit settlement, or acknowledge a consistently terminal task/run. Claimed
+or running work remains pending; it does not infer process termination from
+lease expiry. Runtime entry points pin and recheck the service identity.
+
+Finalization delivery, timers, scheduler integration and HTTP routing remain
+unfinished for remediation. The Python path is still retained until those
+parts are connected and verified.
+
+Validation: the PostgreSQL integration passed in completed, failed and queued
+cancellation modes. It covers altered session metadata, task/run disagreement,
+an extra active run, authorization rollback, idempotent observation, preserved
+terminal records, and refusal to cancel leased or running work. The existing
+issue workflow integration also passed after the shared-observer changes.
+Strict Clippy passed for all targets.

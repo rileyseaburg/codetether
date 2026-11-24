@@ -53,6 +53,14 @@ pub fn observe_fix(
 ) -> Result<Observed, Error> {
     observe_stage(config, b, key, Stage::Fix, None, authorize)
 }
+pub fn observe_remediation(
+    config: &Config,
+    b: &Binding<'_>,
+    head: &str,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    observe_stage(config, b, head, Stage::Remediate, None, authorize)
+}
 /// Cancel only work that has not been claimed. Running work remains pending
 /// until the worker cancellation protocol acknowledges termination.
 pub fn cancel_pending(
@@ -78,11 +86,15 @@ fn observe_stage(
         Stage::Code => ("code", "build"),
         Stage::Fix => ("fix", "build"),
         Stage::Review => ("review", "review"),
-        _ => return Err(Error::Invalid),
+        Stage::Remediate => ("remediate", "build"),
     };
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let mut snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+    let mut snapshot = if stage == Stage::Remediate {
+        journal::advance_remediation_on(&mut c, b, key, None, &mut authorize)?
+    } else {
+        journal::advance_on(&mut c, b, key, None, &mut authorize)?
+    };
     let waiting = matches!(snapshot.state.phase(),Phase::Wait(current) if *current==stage);
     let cancelling =
         matches!(snapshot.state.phase(),Phase::Cancel{stage:current,..} if *current==stage);
@@ -102,7 +114,12 @@ fn observe_stage(
         || text(task, "workspace_id")? != Some(b.workspace)
         || text(run, "tenant_id")? != Some(b.tenant)
         || text(run, "task_id")? != Some(task_id.as_str())
-        || text(metadata, "source")? != Some("forgejo-webhook")
+        || text(metadata, "source")?
+            != Some(if stage == Stage::Remediate {
+                "forgejo-pr-review"
+            } else {
+                "forgejo-webhook"
+            })
         || text(metadata, "repo")? != Some(b.repository)
         || text(metadata, "native_workflow_receipt")? != Some(key)
         || text(metadata, "workflow_stage")? != Some(stage_name)
@@ -119,9 +136,39 @@ fn observe_stage(
     {
         return Err(Error::Forbidden);
     }
-    let creation=one(&mut c,"SELECT to_jsonb(r) FROM forgejo_task_creation r WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+    let creation_sql = if stage == Stage::Remediate {
+        "SELECT to_jsonb(r) FROM forgejo_remediation_creation r WHERE tenant_id=$1 AND repository=$2 AND head_sha=$3"
+    } else {
+        "SELECT to_jsonb(r) FROM forgejo_task_creation r WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3"
+    };
+    let creation = one(
+        &mut c,
+        creation_sql,
+        &[Some(b.tenant), Some(b.repository), Some(key)],
+    )?
+    .ok_or(Error::Conflict)?;
     if metadata.get("forgejo_agent_task_id") != creation.get("remote_task_id") {
         return Err(Error::Conflict);
+    }
+    if stage == Stage::Remediate {
+        let fields=one(&mut c,"SELECT request FROM forgejo_remediation_inbox WHERE tenant_id=$1 AND repository=$2 AND head_sha=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+        let request =
+            crate::forgejo::remediation::Request::parse(fields).map_err(|_| Error::Conflict)?;
+        if request
+            .claimed_metadata()
+            .iter()
+            .any(|(key, value)| metadata.get(key) != Some(value))
+            || metadata.get("provenance_verified") != Some(&Value::Bool(true))
+            || metadata.get("preserve_session_workspace") != Some(&Value::Bool(true))
+            || metadata.get("pr_number") != Some(&request.pull_request().into())
+            || text(metadata, "pr_head_sha")? != Some(request.head())
+            || text(task, "prompt")? != Some(request.prompt())
+            || text(task, "model")? != Some(b.model)
+            || text(run, "model_ref")? != Some(b.model)
+            || text(run, "target_agent_name")? != Some(b.worker)
+        {
+            return Err(Error::Conflict);
+        }
     }
     if matches!(stage, Stage::Review | Stage::Fix) {
         if metadata.get("review_owner") == Some(&Value::Bool(true)) {
@@ -176,6 +223,9 @@ fn observe_stage(
         if !cancelled_pending && text(run, "status")? != Some(task_status) {
             return Err(Error::Conflict);
         }
+        if stage == Stage::Remediate && one(&mut c,"SELECT jsonb_build_object('id',id) FROM task_runs WHERE task_id=$1 AND status IN ('queued','running','needs_input') LIMIT 1 FOR UPDATE",&[Some(&task_id)])?.is_some() {
+            return Err(Error::Conflict);
+        }
         let event = if cancelling {
             Event::Cancelled
         } else {
@@ -199,25 +249,24 @@ fn observe_stage(
                 review_owner: false,
             }
         };
-        snapshot = journal::advance_on(
-            &mut c,
-            b,
-            key,
-            Some(Delivery {
-                id: &if matches!(stage, Stage::Review | Stage::Fix) {
-                    format!(
-                        "{stage_name}-terminal:{}:{}",
-                        snapshot.state.attempt(),
-                        snapshot.state.fix_round()
-                    )
-                } else {
-                    format!("{stage_name}-terminal:{}", snapshot.state.attempt())
-                },
-                expected_revision: snapshot.revision,
-                event: &event,
-            }),
-            &mut authorize,
-        )?;
+        let delivery = Some(Delivery {
+            id: &if matches!(stage, Stage::Review | Stage::Fix) {
+                format!(
+                    "{stage_name}-terminal:{}:{}",
+                    snapshot.state.attempt(),
+                    snapshot.state.fix_round()
+                )
+            } else {
+                format!("{stage_name}-terminal:{}", snapshot.state.attempt())
+            },
+            expected_revision: snapshot.revision,
+            event: &event,
+        });
+        snapshot = if stage == Stage::Remediate {
+            journal::advance_remediation_on(&mut c, b, key, delivery, &mut authorize)?
+        } else {
+            journal::advance_on(&mut c, b, key, delivery, &mut authorize)?
+        };
         advanced = true;
     }
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
