@@ -3371,3 +3371,24 @@ issue branches, pinned commits, PR head/base handling, fork rejection, mismatche
 repository/issue/branch identities, invalid commit IDs, closed issues and denied
 access. Strict Clippy passed across all Rust targets. No live Forgejo request
 or mutation was performed.
+
+## Freeze issue plans before native task creation
+
+Added migration 150 and transactional plan resolution tied to the admitted
+issue receipt. The first resolver stores a validated checkout and requirements
+snapshot; subsequent attempts recheck workspace/tenant/routing authority and
+return the snapshot without refetching moving inputs. The configured gateway
+and clone URL are pinned. Stored plans are validated when loaded.
+
+Connected creation to this ledger: remote task creation now rejects a missing
+plan or mismatched issue, PR, commit SHA or gateway. The request's full prompt
+and payload still become immutable in the creation ledger before external I/O.
+Prompt generation, cross-issue PR reuse and consumer/orchestration wiring remain
+unfinished; no Python dispatch path is removed by this step.
+
+Validation passed with disposable PostgreSQL and a local HTTP stub: planning
+from admitted context, saved-plan replay without refetch, missing-plan and
+changed-head/gateway rejection, committed creation intent before HTTP,
+identical retry after uncertainty, accepted replay after the server closes,
+key-reuse conflict, and access revocation after workspace reassignment. Strict
+Clippy passed across all targets. No live provider mutation was performed.

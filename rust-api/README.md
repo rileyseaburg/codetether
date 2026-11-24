@@ -10440,3 +10440,16 @@ Persist this plan before remote task creation, then recheck the pinned head at
 execution time. The planner does not mutate branches or start work. Related-PR
 selection across different issues remains a separate migration step; this
 planner only reuses the triggering issue's own branch.
+
+`postgres::forgejo_issue_plans::resolve` freezes the first authorized plan in
+`forgejo_issue_plans` (migration 150), under the admitted delivery's tenant and
+repository. It holds the intake row lock while resolving, rechecks workspace
+binding and authorization, and stores the plan only after successful reads.
+Retries validate and reuse that plan without refetching branch heads or issue
+requirements. A changed gateway or configured clone URL is a conflict.
+
+Native task creation now requires this saved plan and checks its issue, PR,
+commit and gateway against the creation request. Missing plans or changed heads
+cannot create remote work. Workspace reassignment revokes access to saved plans
+and accepted task receipts. Prompt construction, related-PR selection and the
+continuous issue consumer remain to be connected.

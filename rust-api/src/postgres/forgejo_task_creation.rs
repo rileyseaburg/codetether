@@ -16,6 +16,7 @@ fn current(
     b: &Binding<'_>,
     key: &str,
     request: &Create<'_>,
+    gateway: &str,
 ) -> Result<Object, Error> {
     let workspace = one(
         c,
@@ -40,6 +41,21 @@ fn current(
         || text(context, "actor_login")? != Some(request.actor)
         || (context.get("is_pr") == Some(&Value::Bool(true))
             && request.pull_request != request.issue)
+    {
+        return Err(Error::Conflict);
+    }
+    let stored_plan=one(c,"SELECT to_jsonb(p) FROM forgejo_issue_plans p WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+    if text(&stored_plan, "gateway")? != Some(gateway) {
+        return Err(Error::Conflict);
+    }
+    let Some(Value::Object(value)) = stored_plan.get("plan") else {
+        return Err(Error::Conflict);
+    };
+    let plan = crate::forgejo::issue_plan::Plan::from_object(value).map_err(|_| Error::Conflict)?;
+    if plan.repository != b.repository
+        || plan.number != request.issue
+        || plan.pull_request != request.pull_request
+        || plan.head_sha != request.head_sha
     {
         return Err(Error::Conflict);
     }
@@ -86,7 +102,7 @@ pub fn deliver(
     let gateway = address.to_string();
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let workspace = current(&mut c, b, key, request)?;
+    let workspace = current(&mut c, b, key, request, &gateway)?;
     authorize(&workspace)?;
     c.query("INSERT INTO forgejo_task_creation(tenant_id,repository,delivery_key,gateway,idempotency_key,payload) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING",&[Some(b.tenant),Some(b.repository),Some(key),Some(&gateway),Some(request.idempotency_key),Some(&json::encode(&payload))]).map_err(|_|Error::Unavailable)?;
     let existing = stored(&mut c, b, key, &gateway, &payload)?;
@@ -97,7 +113,7 @@ pub fn deliver(
     }
 
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let workspace = current(&mut c, b, key, request)?;
+    let workspace = current(&mut c, b, key, request, &gateway)?;
     authorize(&workspace)?;
     if let Some(result) = stored(&mut c, b, key, &gateway, &payload)? {
         command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;

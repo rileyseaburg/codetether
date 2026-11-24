@@ -1107,3 +1107,5 @@ pub mod forgejo_control_http;
 pub mod forgejo_issue_inbox;
 
 pub mod forgejo_task_creation;
+
+pub mod forgejo_issue_plans;

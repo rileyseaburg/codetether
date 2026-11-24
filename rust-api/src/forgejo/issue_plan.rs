@@ -237,3 +237,68 @@ impl Client {
         })
     }
 }
+
+impl Plan {
+    pub(crate) fn object(&self) -> Object {
+        let mut out = Object::new();
+        for (key, value) in [
+            ("repository", &self.repository),
+            ("title", &self.title),
+            ("description", &self.description),
+            ("clone_url", &self.clone_url),
+            ("base_branch", &self.base_branch),
+            ("checkout_branch", &self.checkout_branch),
+            ("work_branch", &self.work_branch),
+            ("head_sha", &self.head_sha),
+        ] {
+            out.insert(key.into(), Value::String(value.clone()));
+        }
+        out.insert("number".into(), self.number.into());
+        out.insert("pull_request".into(), self.pull_request.into());
+        out
+    }
+    pub(crate) fn from_object(o: &Object) -> Result<Self, Error> {
+        let number = o
+            .get("number")
+            .and_then(super::client::number)
+            .filter(|n| *n > 0 && *n <= i64::MAX as u64)
+            .ok_or(Error::Invalid)?;
+        let pull_request = o
+            .get("pull_request")
+            .and_then(super::client::number)
+            .ok_or(Error::Invalid)?;
+        if pull_request != 0 && pull_request != number {
+            return Err(Error::Invalid);
+        }
+        let repository = text(o, "repository")?;
+        let clone_url = text(o, "clone_url")?;
+        Client::new(
+            "127.0.0.1:1".parse().map_err(|_| Error::Invalid)?,
+            repository,
+            clone_url,
+            "validation-only",
+        )?;
+        let title = text(o, "title")?;
+        let description = text(o, "description")?;
+        if title.is_empty()
+            || title.len() > 4096
+            || title.contains('\0')
+            || description.len() > 256 * 1024
+            || description.contains('\0')
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            repository: repository.into(),
+            number,
+            pull_request,
+            title: title.into(),
+            description: description.into(),
+            clone_url: clone_url.into(),
+            base_branch: branch(text(o, "base_branch")?)?,
+            checkout_branch: branch(text(o, "checkout_branch")?)?,
+            work_branch: branch(text(o, "work_branch")?)?,
+            head_sha: sha(text(o, "head_sha")?)?,
+        })
+    }
+}
