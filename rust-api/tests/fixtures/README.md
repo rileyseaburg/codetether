@@ -312,6 +312,10 @@ from `db_run_migrations`. Unlike Python's blanket exception suppression, a
 rename conflict or other SQL failure must propagate. Fixture comparison verifies
 extraction fidelity, not execution against PostgreSQL.
 
+The Python initializer has now been removed. Its final 69 recorded statements
+were compared with this fixture and matched exactly. Remaining Python services
+delegate initialization and numbered migrations to `codetether-migrate --json`.
+
 `cron_resources.json` captures `_build_cronjob_body` and `_cronjob_name` from
 `a2a_server/knative_cron.py` (SHA-256
 `66c6ce87534f58503e627356010cfda06589755731d8b0b0f3eb60802609167d`).

@@ -90,6 +90,12 @@ class A2AServer:
             version='0.1.0',
         )
 
+        # Register before routers and background workers: no service should
+        # query feature tables until all pending migrations have succeeded.
+        from .schema_startup import ensure_schema
+
+        self.app.add_event_handler('startup', ensure_schema)
+
         # Middleware execution order is reverse of registration order in
         # Starlette.  Register inner middleware first, outermost last.
 

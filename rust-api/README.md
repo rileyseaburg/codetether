@@ -949,6 +949,23 @@ committed migrations; it does not imply that the entire plan rolled back. A
 caller must check the exit status before accepting a report. The command owns
 the schema advisory lock; callers must not hold that same lock while invoking it.
 
+Remaining Python services now invoke this same native command before exposing
+their database pool. They no longer create tables or apply numbered migrations
+in Python. Build the command before starting a legacy service:
+
+```sh
+cargo build --manifest-path rust-api/Cargo.toml --locked --offline --bin codetether-migrate
+```
+
+The shim uses `CODETETHER_MIGRATE_BIN` when set, otherwise the repository's
+`rust-api/target/debug/codetether-migrate` if present, then `codetether-migrate`
+from PATH. Install the binary or set an absolute path outside a checkout.
+It passes the configured database URL through the child environment, bounds
+the report to 64 KiB, and stops startup on migration failure or a 180-second
+timeout. Cancellation and timeout kill and reap the child. Custom migration
+directories are no longer accepted by the Python helper: the native binary's
+bundled plan is authoritative. Explicit RLS administration remains separate.
+
 ## Checks
 
 From the repository root:

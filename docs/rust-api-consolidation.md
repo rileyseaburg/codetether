@@ -5808,3 +5808,33 @@ test passes on the final source (11.19 seconds), including initial JSON reports,
 repeat skipped names, database selection, creation and secret-free failure
 without JSON success output.
 Strict all-target native Clippy also passes.
+
+### Move legacy Python schema startup onto the Rust migrator
+
+Removed the Python table initializer and numbered migration loop. The remaining
+Python database helper now delegates to codetether-migrate --json, whose bundled
+plan owns base schema creation, migration tracking, transactions and the advisory
+lock. All 69 statements from the final Python initializer matched the retained
+base-schema fixture before deletion. The prior local numbered-file/transaction
+fixes are superseded by the native migration implementation.
+
+The startup hook runs before routers and background services. It no longer opens
+a second connection holding the same advisory lock as the child. Pool creation
+waits for successful migration and never publishes a partially initialized pool.
+The temporary subprocess shim uses no shell, passes the URL through environment,
+bounds output to 64 KiB and execution to 180 seconds, validates reports, and
+kills/reaps the child on cancellation or timeout. Invalid output and nonzero
+exit stop startup. Custom migration directories are explicitly rejected.
+
+Validation: all 69 schema statements match the existing native fixture; six
+native migration tests pass. All 221 selected Python regressions pass, including
+concurrent startup, failed initialization/retry, fragmented/invalid/oversized
+output, missing binary, timeout and cancellation. A disposable Docker PostgreSQL
+integration exercised the real Python shim and native executable, confirmed
+perpetual_loop_iterations exists, verified concurrent pool reuse, and replayed
+startup with every migration skipped. Its database/container were removed.
+No shared development database or production service was migrated.
+
+The native binary must be built or installed for remaining Python services;
+selection and build instructions are in rust-api/README.md. The full Python
+application migration remains incomplete.
