@@ -5411,3 +5411,20 @@ I/O, exact-row mutation during the response, an unchanged successful snapshot,
 and zero created native receipts, transfer records or tasks. A concurrent writer
 completes while the provider request is in progress. This is local integration
 coverage; deployed Forgejo compatibility and ownership adoption remain unproven.
+
+### Fence legacy stage admission after native ownership transfer
+
+Before adding adoption of checkpointed tasks, the legacy `execution_ownership`
+context now checks the native transfer ledger while holding the same issue
+advisory lock used by Rust transfer. Any transferred receipt for the provider,
+repository and issue blocks every legacy task ID and attempt from admitting a
+new stage. This prevents an older task from bypassing a successor's transfer.
+Missing-ledger installations retain their pre-migration behavior; database
+errors do not yield execution ownership. Rejection still releases the lock.
+
+Validation: 38 selected Python tests pass against a disposable PostgreSQL
+instance, including initial/retry rejection, different task IDs, provider/repo/
+issue isolation, empty or absent ledgers, and lock release after rejection.
+The changed Python files pass Ruff. This is a prerequisite, not completed live
+adoption: legacy status publication and finalization still have writes outside
+this stage-admission lock and must be fenced before transferring active tasks.

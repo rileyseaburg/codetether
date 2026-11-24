@@ -14,9 +14,10 @@ async def execution_ownership(
 
     Only explicit native retries are superseded by newer actionable receipts.
     Ordinary stages of the current attempt finish before queued followups run.
+    Once Rust owns the issue, no legacy attempt may admit another stage.
     """
-    from a2a_server.forgejo_inbox import ensure_schema, pool
     from a2a_server.forgejo_automation_policy import pr_is_paused
+    from a2a_server.forgejo_inbox import ensure_schema, pool
 
     if pr_is_paused(repository, issue_number):
         raise HTTPException(
@@ -35,6 +36,28 @@ async def execution_ownership(
         if not owned:
             raise HTTPException(409, 'Forgejo issue handoff in progress')
         try:
+            # The Rust handoff takes this same issue lock before recording its
+            # ledger entry. Check all receipts for this issue: an older native
+            # task ID must not bypass a newer receipt's ownership transfer.
+            ledger = await conn.fetchval(
+                "SELECT to_regclass('forgejo_legacy_transfers') IS NOT NULL"
+            )
+            if ledger and await conn.fetchval(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM forgejo_legacy_transfers t
+                    JOIN forgejo_webhook_inbox r USING (delivery_id)
+                    WHERE r.api_base = $1 AND r.context->>'repo' = $2
+                      AND r.context->>'number' = $3
+                )
+                """,
+                api_base.rstrip('/'),
+                repository,
+                str(issue_number),
+            ):
+                raise HTTPException(
+                    409, 'Forgejo issue execution has transferred to Rust'
+                )
             if attempt > 1:
                 own = await conn.fetchrow(
                     """

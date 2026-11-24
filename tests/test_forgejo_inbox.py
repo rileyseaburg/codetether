@@ -422,3 +422,45 @@ async def test_router_lifespan_runs_pump_even_without_configured_base(
         assert starts == [True]
         stop.assert_not_awaited()
     stop.assert_awaited_once()
+
+
+async def test_rust_transfer_fences_every_legacy_attempt_for_only_its_issue(db):
+    from fastapi import HTTPException
+
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
+    await effects.bind_native(identity, 42)
+    # Older installations have no ledger until the native migrations run.
+    async with inbox.execution_ownership('owner/repo', 5863, 42, BASE):
+        pass
+    async with db.acquire() as conn:
+        await conn.execute(
+            'CREATE TABLE forgejo_legacy_transfers '
+            '(delivery_id TEXT PRIMARY KEY REFERENCES forgejo_webhook_inbox)'
+        )
+    # An empty ledger does not disable legacy work.
+    async with inbox.execution_ownership('owner/repo', 5863, 42, BASE):
+        pass
+    async with db.acquire() as conn:
+        await conn.execute(
+            'INSERT INTO forgejo_legacy_transfers VALUES ($1)', identity
+        )
+    for attempt in (1, 2):
+        for task_id in (42, 99):
+            with pytest.raises(HTTPException) as refused:
+                async with inbox.execution_ownership(
+                    'owner/repo', 5863, task_id, BASE, attempt=attempt
+                ):
+                    pytest.fail('legacy execution admitted after Rust transfer')
+            assert refused.value.status_code == 409
+            assert 'transferred to Rust' in refused.value.detail
+    # Ownership is scoped to the original provider, repository and issue.
+    for repo, number, base in (
+        ('owner/other', 5863, BASE),
+        ('owner/repo', 5864, BASE),
+        ('owner/repo', 5863, 'https://other.example/api/v1'),
+    ):
+        async with inbox.execution_ownership(repo, number, 42, base):
+            pass
+    # Refusal still releases the session lock for a native owner.
+    async with inbox.locked_delivery(identity) as successor:
+        assert successor is not None
