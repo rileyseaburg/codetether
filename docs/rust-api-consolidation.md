@@ -4135,3 +4135,24 @@ Validation: four transport tests passed, covering successful creation, unknown
 write outcomes, mismatched repository/base receipts, stale heads, empty diffs,
 incorrect remote task bindings, and authorization revoked before reads or
 before POST. Strict Clippy passed for all targets.
+
+### Durable issue PR publication at review startup
+
+Review target resolution now prepares and creates a missing PR for a completed
+issue code task. Migration 160 stores the prepared request before any POST.
+The reservation is unique per tenant/repository/issue, and an advisory lock
+serializes discovery and publication. The workflow and workspace authorization
+are checked again after the reservation commits.
+
+Only the invocation that created the reservation may send its first POST.
+Subsequent calls reconcile by branch and verify the stored head and base before
+recording the PR number and review target. An empty lookup after an uncertain
+POST does not permit another POST. A crash between reservation and POST can
+therefore require explicit reconciliation; it is not treated as proof that
+nothing was sent. The existing Python publisher remains until its callers are
+retired with the remaining Python workflow paths.
+
+Validation: PostgreSQL integration passed through uncertain PR creation,
+read-only reconciliation, durable confirmation, review admission/publication,
+and the fix cycle. A nonterminal code run is rejected before provider access.
+The existing-PR approval path and strict Clippy for all targets also passed.

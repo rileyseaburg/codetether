@@ -216,3 +216,57 @@ impl Client {
         validate().map_err(|_| Error::OutcomeUnknown)
     }
 }
+
+impl Prepared {
+    pub(crate) fn record(&self) -> Object {
+        let mut row = Object::from([("issue".into(), self.issue.into())]);
+        for (key, value) in [
+            ("branch", &self.branch),
+            ("head", &self.head),
+            ("base", &self.base),
+            ("title", &self.title),
+            ("body", &self.body),
+        ] {
+            row.insert(key.into(), Value::String(value.clone()));
+        }
+        row
+    }
+    pub(crate) fn from_record(row: &Object) -> Result<Self, Error> {
+        let issue = row
+            .get("issue")
+            .and_then(number)
+            .filter(|n| *n > 0 && *n <= i64::MAX as u64)
+            .ok_or(Error::Invalid)?;
+        Ok(Self {
+            issue,
+            branch: text(row, "branch")?.into(),
+            head: text(row, "head")?.into(),
+            base: text(row, "base")?.into(),
+            title: text(row, "title")?.into(),
+            body: text(row, "body")?.into(),
+        })
+    }
+}
+
+impl Client {
+    /// Reconcile a visible PR against the complete persisted publication target.
+    pub fn confirm_issue_pr(
+        &self,
+        id: u64,
+        prepared: &Prepared,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<PullRequest, Error> {
+        let row = self.pull_request_record(id, authorize)?;
+        let head = child(&row, "head")?;
+        if text(child(head, "repo")?, "full_name")? != self.repository()
+            || text(child(&row, "base")?, "ref")? != prepared.base
+        {
+            return Err(Error::Invalid);
+        }
+        let pr = PullRequest::parse(row, id)?;
+        if !pr.open || pr.branch != prepared.branch || pr.head_sha != prepared.head {
+            return Err(Error::Invalid);
+        }
+        Ok(pr)
+    }
+}

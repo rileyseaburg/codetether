@@ -22286,6 +22286,49 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert_eq!(resolved.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Review));
     use codetether_api::postgres::forgejo_workflow_review_target as review_target;
     assert!(matches!(review_target::resolve(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    c.query("UPDATE task_runs SET status='running' WHERE id=$1",&[Some(&code.run)]).unwrap();
+    assert!(matches!(review_target::resolve(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&code.run)]).unwrap();
+    let selected=if std::env::var_os("FORGEJO_CREATE_PR").is_some() {
+        let listener=std::net::TcpListener::bind(address).unwrap();
+        let server=std::thread::spawn(move || {
+            let root="/api/v1/repos/owner/repo";
+            let native=r#"{"id":42,"issue_index":9,"branch":"codetether/issue-9","operation":"fix","status":"running","html_url":"https://forgejo.example/owner/repo/agent/tasks/42"}"#;
+            let head=r#"{"commit":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"#;
+            let issue=r#"{"number":9,"state":"open","title":"Fix this"}"#;
+            let repo=r#"{"full_name":"owner/repo","default_branch":"main","has_pull_requests":true}"#;
+            let compare=r#"{"files":[{"filename":"src/main.rs"}],"commits":[{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}"#;
+            let list=r#"[{"number":7,"head":{"ref":"codetether/issue-9","repo":{"full_name":"owner/repo"}}}]"#;
+            let pr=r#"{"number":7,"state":"open","head":{"ref":"codetether/issue-9","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","repo":{"full_name":"owner/repo"}},"base":{"ref":"main"},"title":"Created","body":"Ready","html_url":"https://forgejo.example/owner/repo/pulls/7"}"#;
+            for (method,suffix,status,body) in [
+                ("GET","/pulls?state=open&limit=50&page=1",200,"[]"),
+                ("GET","/agent/tasks/42",200,native),("GET","/branches/codetether%2Fissue-9",200,head),
+                ("GET","/issues/9",200,issue),("GET","",200,repo),("GET","/compare/main...codetether%2Fissue-9",200,compare),("GET","/branches/codetether%2Fissue-9",200,head),
+                ("GET","/pulls?state=open&limit=50&page=1",200,"[]"),
+                ("GET","/agent/tasks/42",200,native),("GET","/issues/9",200,issue),("GET","/branches/codetether%2Fissue-9",200,head),
+                ("POST","/pulls",503,"{}"),
+                ("GET","/pulls?state=open&limit=50&page=1",200,"[]"),
+                ("GET","/pulls?state=open&limit=50&page=1",200,list),("GET","/pulls?state=open&limit=50&page=2",200,"[]"),
+                ("GET","/pulls/7",200,pr),("GET","/pulls/7",200,pr),
+            ] {
+                let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();
+                assert_eq!(request.method,method);assert_eq!(request.target,format!("{root}{suffix}"));
+                if method=="POST" {assert!(std::str::from_utf8(&request.body).unwrap().contains("codetether-issue-pr:9"));}
+                write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        for _ in 0..2 {
+            assert!(matches!(review_target::resolve(&config,&binding,&key,&target,|_|Ok(())),Err(Error::OutcomeUnknown)));
+            assert_eq!(c.query("SELECT count(*)::text FROM forgejo_issue_pr_publications WHERE pr_number IS NULL",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+            assert_eq!(c.query("SELECT count(*)::text FROM forgejo_workflow_review_targets",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+        }
+        assert!(matches!(review_target::resolve(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+        let selected=review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+        server.join().unwrap();
+        assert_eq!(c.query("SELECT pr_number::text FROM forgejo_issue_pr_publications",&[]).unwrap().rows,vec![vec![Some("7".into())]]);
+        selected
+    } else {
     let listener=std::net::TcpListener::bind(address).unwrap();
     let branch=plan.work_branch.clone();
     let target_server=std::thread::spawn(move || {
@@ -22300,6 +22343,8 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let selected=review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
     assert_eq!(selected.number,7);assert_eq!(selected.head_sha,"b".repeat(40));
     target_server.join().unwrap();
+    selected
+    };
     let saved=review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
     assert_eq!(saved.number,selected.number);assert_eq!(saved.head_sha,selected.head_sha);assert_eq!(saved.branch,selected.branch);
     assert!(matches!(review_target::resolve(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict)));

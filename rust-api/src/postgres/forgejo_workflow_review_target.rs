@@ -12,6 +12,7 @@ use crate::{
     forgejo::{
         client::Client,
         issue_plan::Plan,
+        issue_pr::Prepared,
         publisher,
         pull_request::PullRequest,
         workflow::{Phase, Stage},
@@ -25,6 +26,16 @@ pub fn resolve(
     target: &Target<'_>,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<PullRequest, Error> {
+    resolve_inner(config, b, key, target, None, &mut authorize)
+}
+fn resolve_inner(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    fresh: Option<Prepared>,
+    mut authorize: &mut impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<PullRequest, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     let state = journal::advance_on(&mut c, b, key, None, &mut authorize)?.state;
@@ -34,7 +45,7 @@ pub fn resolve(
     let parent = state.parent_task();
     let task = one(
         &mut c,
-        "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 FOR SHARE",
+        "SELECT to_jsonb(t) FROM tasks t JOIN task_runs r ON r.id=t.metadata->>'workflow_run_id' AND r.task_id=t.id AND r.tenant_id=t.tenant_id WHERE t.id=$1 AND r.status='completed' FOR SHARE OF t,r",
         &[Some(parent)],
     )?
     .ok_or(Error::Conflict)?;
@@ -64,6 +75,9 @@ pub fn resolve(
     {
         return Err(Error::Conflict);
     }
+    if super::forgejo_recovery_runtime::paused(b.repository, plan.number) {
+        return Err(Error::Forbidden);
+    }
     let saved = one(
         &mut c,
         "SELECT to_jsonb(t) FROM forgejo_workflow_review_targets t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4",
@@ -90,6 +104,20 @@ pub fn resolve(
         };
         let client = Client::new(target.address, target.token, b.repository, remote)
             .map_err(|_| Error::Invalid)?;
+        c.query(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+            &[Some(&format!(
+                "forgejo-issue-pr:{}:{}:{}",
+                b.tenant, b.repository, plan.number
+            ))],
+        )
+        .map_err(|_| Error::Unavailable)?;
+        let issue = plan.number.to_string();
+        let publication = one(
+            &mut c,
+            "SELECT to_jsonb(p) FROM forgejo_issue_pr_publications p WHERE tenant_id=$1 AND repository=$2 AND issue_number=$3::bigint FOR UPDATE",
+            &[Some(b.tenant), Some(b.repository), Some(&issue)],
+        )?;
         let mut denied = None;
         let mut check = || {
             authorize(&workspace).map_err(|e| {
@@ -107,9 +135,92 @@ pub fn resolve(
         if let Some(error) = denied {
             return Err(error);
         }
-        let pr = result
-            .map_err(|_| Error::Unavailable)?
-            .ok_or(Error::Conflict)?;
+        let found = result.map_err(remote_error)?;
+        let pr = if let Some(pr) = found {
+            if let Some(publication) = &publication
+                && text(publication, "delivery_key")? == Some(key)
+                && text(publication, "parent_task_id")? == Some(parent)
+            {
+                if text(publication, "gateway")? != Some(&gateway) {
+                    return Err(Error::Conflict);
+                }
+                if publication
+                    .get("pr_number")
+                    .is_none_or(|v| v == &Value::Null)
+                {
+                    let Some(Value::Object(record)) = publication.get("prepared") else {
+                        return Err(Error::Conflict);
+                    };
+                    let prepared = Prepared::from_record(record).map_err(|_| Error::Conflict)?;
+                    if pr.head_sha != prepared.head || pr.branch != prepared.branch {
+                        return Err(Error::Conflict);
+                    }
+                    let mut denied = None;
+                    let result = client.confirm_issue_pr(pr.number, &prepared, || {
+                        authorize(&workspace).map_err(|error| {
+                            denied = Some(error);
+                            publisher::Error::Unavailable
+                        })
+                    });
+                    if let Some(error) = denied {
+                        return Err(error);
+                    }
+                    result.map_err(remote_error)?;
+                    c.query("UPDATE forgejo_issue_pr_publications SET pr_number=$4::bigint,confirmed_at=NOW() WHERE tenant_id=$1 AND repository=$2 AND issue_number=$3::bigint",&[Some(b.tenant),Some(b.repository),Some(&issue),Some(&pr.number.to_string())]).map_err(|_|Error::Unavailable)?;
+                }
+            }
+            pr
+        } else {
+            if plan.pull_request != 0 || text(meta, "workflow_stage")? != Some("code") {
+                return Err(Error::Conflict);
+            }
+            let mut denied = None;
+            let mut check = || {
+                authorize(&workspace).map_err(|error| {
+                    denied = Some(error);
+                    publisher::Error::Unavailable
+                })
+            };
+            if let Some(publication) = publication {
+                if text(&publication, "gateway")? != Some(&gateway)
+                    || text(&publication, "delivery_key")? != Some(key)
+                    || text(&publication, "parent_task_id")? != Some(parent)
+                {
+                    return Err(Error::Conflict);
+                }
+                let Some(Value::Object(record)) = publication.get("prepared") else {
+                    return Err(Error::Conflict);
+                };
+                let prepared = Prepared::from_record(record).map_err(|_| Error::Conflict)?;
+                if fresh.as_ref() != Some(&prepared)
+                    || publication
+                        .get("pr_number")
+                        .is_some_and(|v| v != &Value::Null)
+                {
+                    return Err(Error::OutcomeUnknown);
+                }
+                let result = client.create_issue_pr(&prepared, &mut check);
+                if let Some(error) = denied {
+                    return Err(error);
+                }
+                let pr = result.map_err(remote_error)?;
+                c.query("UPDATE forgejo_issue_pr_publications SET pr_number=$4::bigint,confirmed_at=NOW() WHERE tenant_id=$1 AND repository=$2 AND issue_number=$3::bigint",&[Some(b.tenant),Some(b.repository),Some(&issue),Some(&pr.number.to_string())]).map_err(|_|Error::OutcomeUnknown)?;
+                pr
+            } else {
+                let result = client.prepare_issue_pr(plan.number, &mut check);
+                if let Some(error) = denied {
+                    return Err(error);
+                }
+                let prepared = result.map_err(remote_error)?;
+                if prepared.branch != plan.work_branch {
+                    return Err(Error::Conflict);
+                }
+                c.query("INSERT INTO forgejo_issue_pr_publications(tenant_id,repository,issue_number,delivery_key,parent_task_id,gateway,prepared) VALUES($1,$2,$3::bigint,$4,$5,$6,$7::jsonb)",&[Some(b.tenant),Some(b.repository),Some(&issue),Some(key),Some(parent),Some(&gateway),Some(&json::encode(&Value::Object(prepared.record())))]).map_err(|_|Error::Unavailable)?;
+                authorize(&workspace)?;
+                command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+                return resolve_inner(config, b, key, target, Some(prepared), authorize);
+            }
+        };
         if text(meta, "workflow_stage")? == Some("fix")
             && text(meta, "pr_head_sha")?
                 .is_some_and(|head| head.eq_ignore_ascii_case(&pr.head_sha))
@@ -128,4 +239,12 @@ pub fn resolve(
     authorize(&workspace)?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(pr)
+}
+
+fn remote_error(error: publisher::Error) -> Error {
+    match error {
+        publisher::Error::Invalid => Error::Conflict,
+        publisher::Error::Unavailable => Error::Unavailable,
+        publisher::Error::OutcomeUnknown => Error::OutcomeUnknown,
+    }
 }
