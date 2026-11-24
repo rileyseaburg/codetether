@@ -53,6 +53,19 @@ impl<A: Authenticate> Runtime<A> {
         Ok(())
     }
 
+    /// Apply a verified signed control to a native issue workflow.
+    pub fn control_native_forgejo_workflow(
+        &self,
+        binding: &Binding<'_>,
+        control: &crate::forgejo::control::Control,
+        credential: &Request,
+    ) -> Result<super::forgejo_workflow_journal::Snapshot, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_native_controls::admit(&self.database, binding, control, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Accept only independently verified signed events with operator-owned routing.
     pub fn accept_forgejo_issue(
         &self,

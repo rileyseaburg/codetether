@@ -4156,3 +4156,22 @@ Validation: PostgreSQL integration passed through uncertain PR creation,
 read-only reconciliation, durable confirmation, review admission/publication,
 and the fix cycle. A nonterminal code run is rejected before provider access.
 The existing-PR approval path and strict Clippy for all targets also passed.
+
+### Native signed workflow control admission
+
+Migration 161 adds a request ledger for native Forgejo workflow controls.
+Admission resolves the signed remote task through tenant/repository creation
+receipts, verifies the configured workspace binding, and appends Cancel or
+Retry together with the request receipt in one transaction. An identical
+replay returns the current workflow snapshot without applying the control
+again. Reusing a request ID for different signed content is a conflict.
+
+The authenticated runtime entry point reuses the pinned service subject and
+workspace authorization checks. The HTTP control route still needs native
+workflow discovery/routing before its Temporal dispatch can be retired.
+
+Validation: PostgreSQL integration passed with a verified signed cancel,
+late authorization rollback, unknown task rejection, conflicting request-ID
+reuse, queued cancellation, retry into a second workflow attempt, and replay
+of the old cancel without affecting that attempt. Strict Clippy passed for all
+targets. No Temporal service was used by the native control test.

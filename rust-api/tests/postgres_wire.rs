@@ -22041,6 +22041,38 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let code=direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap();
     assert_eq!(c.query("SELECT prompt FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some(format!("{}{}",context.prefix,prompt))]]);
     assert!(!direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap().created);
+    if std::env::var_os("FORGEJO_NATIVE_CONTROL").is_some() {
+        use codetether_api::{forgejo::{control,workflow::{Event,Phase,Stage,Status}},postgres::{forgejo_native_controls as controls,forgejo_workflow_journal as journal}};
+        let signed=[(r#"{"action":"cancel","task_id":42,"issued_at":1000,"request_id":"native-control"}"#, "299e9da2dc867e4ec5bd567ab5ef72400a61a4b884ea5daa69870f104733dd69"),(r#"{"action":"retry","task_id":42,"issued_at":1000,"request_id":"native-control"}"#, "7d4142082f31baa82a7d028c618efc5cddf91d13e85e6bc86dc7862219719c8e"),(r#"{"action":"retry","task_id":42,"issued_at":1000,"request_id":"native-retry"}"#, "f7a0cd8c19a29b8d16026c24aa9d2deea460c19e018848625454f31acf4dad1d"),(r#"{"action":"cancel","task_id":43,"issued_at":1000,"request_id":"other-task"}"#, "4897970e8ee84fa631d8110c7a50a06a7e84233e1b7cd7bb2baaa063c758ff65")];
+        let commands:Vec<_>=signed.iter().map(|(body,signature)| {
+            control::verify(&codetether_api::http::Request{
+                method:"POST".into(),target:control::PATH.into(),body:body.as_bytes().to_vec(),trailers:vec![],
+                headers:vec![codetether_api::http::Header{name:"X-Forgejo-Signature".into(),value:signature.as_bytes().to_vec()}],
+            },b"test-secret",1000).unwrap()
+        }).collect();
+        assert_eq!(controls::admit(&config,&binding,&commands[3],|_|Ok(())),Err(Error::Conflict));
+        assert_eq!(controls::admit(&config,&binding,&commands[0],|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+        let mut checks=0;
+        assert_eq!(controls::admit(&config,&binding,&commands[0],|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+        assert_eq!(c.query("SELECT count(*)::text FROM forgejo_native_controls",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+        assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("3".into())]]);
+        let cancelled=controls::admit(&config,&binding,&commands[0],|_|Ok(())).unwrap();
+        assert_eq!(cancelled.revision,4);assert!(!cancelled.duplicate);
+        assert_eq!(cancelled.state.phase(),&Phase::Cancel{stage:Stage::Code,status:Status::Cancelled});
+        let replay=controls::admit(&config,&binding,&commands[0],|_|Ok(())).unwrap();assert!(replay.duplicate);assert_eq!(replay.revision,4);
+        assert_eq!(controls::admit(&config,&binding,&commands[1],|_|Ok(())),Err(Error::Conflict));
+        let retry=controls::admit(&config,&binding,&commands[2],|_|Ok(())).unwrap();assert_eq!(retry.revision,5);
+        let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+        assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&code.run)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+        let finalizing=journal::advance(&config,&binding,&key,None,|_|Ok(())).unwrap();
+        let restarted=journal::advance(&config,&binding,&key,Some(journal::Delivery{id:"native-control-finalized",expected_revision:finalizing.revision,event:&Event::Finalized}),|_|Ok(())).unwrap();
+        assert_eq!(restarted.state.phase(),&Phase::Dispatch(Stage::Prepare));assert_eq!(restarted.state.attempt(),2);
+        let replay=controls::admit(&config,&binding,&commands[0],|_|Ok(())).unwrap();assert!(replay.duplicate);assert_eq!(replay.revision,restarted.revision);assert_eq!(replay.state.attempt(),2);
+        assert_eq!(controls::admit(&config,&binding,&commands[2],|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+        assert_eq!(c.query("SELECT count(*)::text FROM forgejo_native_controls",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+        return;
+    }
     if std::env::var_os("FORGEJO_STAGE_TIMEOUT").is_some() {
         use codetether_api::{postgres::forgejo_workflow_timer as timer,forgejo::workflow::{Phase,Stage,Status}};
         let waiting=timer::expire_stage(&config,&binding,&key,|_|Ok(())).unwrap();

@@ -1135,3 +1135,5 @@ pub mod forgejo_workflow_timer;
 pub mod forgejo_workflow_review_target;
 pub mod forgejo_workflow_review_admission;
 pub mod forgejo_workflow_review_publication;
+
+pub mod forgejo_native_controls;
