@@ -23326,6 +23326,11 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert!(!accept(&config,&binding,&request,|_|Ok(())).unwrap());
     use codetether_api::postgres::forgejo_remediation_creation::{deliver,Target};
     let target=Target{address:client.address(),token:"synthetic",key};
+    let tick=|| {
+        let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+        let report=codetether_api::postgres::forgejo_remediation_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert!(report.deferred.is_empty(),"{:?}",report.deferred);report
+    };
     assert_eq!(deliver(&config,&binding,&request,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
     assert_eq!(deliver(&config,&wrong,&request,&target,|_|Ok(())),Err(Error::Conflict));
     assert_eq!(deliver(&config,&binding,&request,&target,|_|Ok(())),Err(Error::OutcomeUnknown));
@@ -23341,6 +23346,7 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert_eq!(deliver(&config,&binding,&request,&target,|_|if revoked.load(std::sync::atomic::Ordering::SeqCst) {Err(Error::Forbidden)} else {Ok(())}),Err(Error::OutcomeUnknown));
     assert_eq!(c.query("SELECT payload::text,idempotency_key,(remote_task_id IS NULL)::text FROM forgejo_remediation_creation",&[]).unwrap().rows,pending);
     revoked.store(false,std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(tick().created,1);
     let created=deliver(&config,&binding,&request,&target,|_|Ok(())).unwrap();assert_eq!(created.id,81);
     let rotated_target=Target{address:target.address,token:"synthetic",key:rotated};
     assert_eq!(deliver(&config,&binding,&request,&rotated_target,|_|Ok(())).unwrap(),created);
@@ -23356,7 +23362,8 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert_eq!(admit(&config,&binding,&request,&target,&now,|_|{calls+=1;if calls==12 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
     assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,0);
-    let admitted=admit(&config,&binding,&request,&target,&now,|_|Ok(())).unwrap();assert!(admitted.created);
+    assert_eq!(tick().admitted,1);
+    let admitted=admit(&config,&binding,&request,&target,&now,|_|Ok(())).unwrap();assert!(!admitted.created);
     server.join().unwrap();
     let replay=admit(&config,&binding,&request,&target,&now,|_|Ok(())).unwrap();assert!(!replay.created);assert_eq!(admitted.task,replay.task);assert_eq!(admitted.run,replay.run);
     let state=journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap();assert_eq!(state.revision,1);assert_eq!(state.state.phase(),&Phase::Wait(Stage::Remediate));assert_eq!(state.state.active_task(),admitted.task);
@@ -23410,7 +23417,8 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         assert!(fs::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap());
         assert!(fs::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap());
         for _ in 0..2 {assert_eq!(fc::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())),Err(Error::OutcomeUnknown));}
-        let finished=fc::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap();assert!(finished.advanced);assert_eq!(finished.snapshot.revision,state.revision+1);
+        assert_eq!(tick().advanced,1);
+        let finished=fc::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap();assert!(!finished.advanced);assert_eq!(finished.snapshot.revision,state.revision+1);
         server.join().unwrap();
         assert!(!fc::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap().advanced);
         assert_eq!(records.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,before);
@@ -23425,7 +23433,8 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
             let mut calls=0;
             assert_eq!(expire_remediation_stage(&config,&binding,request.head(),|_|{calls+=1;if calls==4 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
             assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,1);
-            let expired=expire_remediation_stage(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(expired.advanced);assert_eq!(expired.snapshot.revision,2);
+            assert_eq!(tick().advanced,1);
+            let expired=expire_remediation_stage(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(!expired.advanced);assert_eq!(expired.snapshot.revision,2);
             assert!(matches!(expired.snapshot.state.phase(),Phase::Cancel{stage:Stage::Remediate,status:Status::Failed}));
             assert!(!expire_remediation_stage(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
         } else {
@@ -23441,7 +23450,8 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         let mut checks=0;
         assert_eq!(cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
         assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("pending".into())]]);
-        let cancelled=cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap();assert!(cancelled.advanced);
+        assert_eq!(tick().advanced,1);
+        let cancelled=cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap();assert!(!cancelled.advanced);
         assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if timeout {Status::Failed} else {Status::Cancelled}));assert_eq!(cancelled.snapshot.revision,3);
         assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("cancelled".into())]]);
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
@@ -23461,7 +23471,8 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     let mut checks=0;
     assert_eq!(observe_remediation(&config,&binding,request.head(),|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
     assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,1);
-    let observed=observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(observed.advanced);assert_eq!(observed.snapshot.revision,2);
+    assert_eq!(tick().advanced,1);
+    let observed=observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(!observed.advanced);assert_eq!(observed.snapshot.revision,2);
     assert!(matches!(observed.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if failed {Status::Failed} else {Status::Completed}));
     assert!(!observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
     assert_eq!(c.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,before);
@@ -23476,7 +23487,12 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         let mut calls=0;
         assert_eq!(expire_remediation_retry(&config,&binding,request.head(),|_|{calls+=1;if calls==4 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
         assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,3);
-        let expired=expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(expired.advanced);assert_eq!(expired.snapshot.state.phase(),&Phase::Done);assert_eq!(expired.snapshot.revision,4);
+        assert_eq!(tick().advanced,1);
+        let expired=expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(!expired.advanced);assert_eq!(expired.snapshot.state.phase(),&Phase::Done);assert_eq!(expired.snapshot.revision,4);
         assert!(!expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
     }
+    c.query("INSERT INTO forgejo_remediation_inbox(tenant_id,repository,head_sha,pull_request_number,workspace_id,worker,model,request) SELECT i.tenant_id,i.repository,lpad(to_hex(n),40,'0'),i.pull_request_number,i.workspace_id,i.worker,i.model,jsonb_set(jsonb_set(i.request,'{head_sha}',to_jsonb(lpad(to_hex(n),40,'0'))),'{context_id}','\"unbound\"'::jsonb) FROM forgejo_remediation_inbox i CROSS JOIN generate_series(1,35) n WHERE i.head_sha=$1",&[Some(request.head())]).unwrap();
+    let first=codetether_api::postgres::forgejo_remediation_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();assert_eq!(first.deferred.len(),32);assert!(first.next.is_some());
+    let second=codetether_api::postgres::forgejo_remediation_scheduler::tick(&config,&binding,&target,first.next.as_deref(),&now,|_|Ok(())).unwrap();assert_eq!(second.deferred.len(),3);assert!(second.next.is_none());
+    assert!(first.deferred.iter().chain(&second.deferred).all(|(_,error)|*error==Error::Conflict));
 }

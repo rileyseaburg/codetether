@@ -10736,5 +10736,32 @@ Observation now verifies the admitted task/run and saved session claims before
 advancing to finalization; cancellation can stop an unclaimed queued run.
 Stage and retry deadlines use committed journal timestamps and the database clock.
 Finalization reuses durable status/comment receipts and reconciles uncertain
-writes before completing the workflow. Scheduler integration and HTTP routing
-remain unfinished.
+writes before completing the workflow. The background worker now schedules
+enrolled remediation requests; public HTTP routing remains unfinished.
+
+Remediation scheduling can be enrolled in `CODETETHER_FORGEJO_PUBLICATION_FILE`:
+
+```json
+{
+  "address": "127.0.0.1:3000",
+  "forgejo_token_file": "/run/secrets/forgejo-token",
+  "service_token_file": "/run/secrets/codetether-service-token",
+  "interval_seconds": 15,
+  "bindings": [],
+  "remediation_repositories": [{
+    "tenant_id": "tenant",
+    "workspace_id": "workspace",
+    "repository": "owner/repo",
+    "worker": "signed-author-agent-id",
+    "model": "provider:model",
+    "provenance_key_id": "author-key",
+    "provenance_secret_file": "/run/secrets/author-provenance-key"
+  }]
+}
+```
+
+The gateway must be loopback and configured for the intended Forgejo instance.
+The author worker and key must match the signed commit provenance. Write the
+provenance key file with exactly the signing secret's bytes, without adding a
+newline. Credentials and key contents reload each cycle; enrollment changes
+require restarting the worker. The public HTTP intake route is not yet wired.

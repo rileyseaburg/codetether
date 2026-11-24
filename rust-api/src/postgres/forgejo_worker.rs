@@ -35,6 +35,14 @@ impl Worker {
             );
         }
         let mut issue_cursors=vec![None::<String>;config.issues.len()];
+        let mut remediation_subjects=Vec::new();
+        let mut remediation_cursors=vec![None::<String>;config.remediations.len()];
+        for job in &config.remediations {
+            let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo remediation credential rejected")?;
+            remediation_subjects.push(user.get("user_id").cloned().ok_or("Forgejo remediation identity missing")?);
+            let secret=config::read(&job.secret_file,65536).map_err(|_|"Forgejo remediation key unavailable")?;
+            if secret.is_empty() {return Err("Forgejo remediation key is empty".into());}
+        }
         let mut issue_subjects=Vec::new();
         for job in &config.issues {
             let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo issue service credential rejected")?;
@@ -212,6 +220,31 @@ impl Worker {
                             }
                             Err(IssueError::Forbidden)=>{eprintln!("Forgejo workflow worker halted: authorization rejected");return;}
                             Err(error)=>eprintln!("Forgejo workflow scan deferred: {error:?}"),
+                        }
+                    }
+                    for ((job,subject),cursor) in config.remediations.iter().zip(&remediation_subjects).zip(&mut remediation_cursors) {
+                        if stopped(&signal) {return;}
+                        let Some(host)=runtime.upgrade() else {return;};
+                        let Ok(request)=credential(&config) else {eprintln!("Forgejo remediation halted: credential unavailable");return;};
+                        let Ok(user)=verified(&host,&request,&job.tenant) else {eprintln!("Forgejo remediation halted: credential rejected");return;};
+                        if user.get("user_id")!=Some(subject) {eprintln!("Forgejo remediation halted: identity changed");return;}
+                        let Ok(token)=token(&config) else {eprintln!("Forgejo remediation halted: token unavailable");return;};
+                        let Ok(secret)=config::read(&job.secret_file,65536) else {eprintln!("Forgejo remediation halted: key unavailable");return;};
+                        if secret.is_empty() {eprintln!("Forgejo remediation halted: key empty");return;}
+                        let Ok(now)=crate::timestamp::Timestamp::now_naive_utc() else {eprintln!("Forgejo remediation deferred: clock unavailable");continue;};
+                        let binding=super::forgejo_issue_inbox::Binding{tenant:&job.tenant,workspace:&job.workspace,repository:&job.repository,worker:&job.worker,model:&job.model};
+                        let target=super::forgejo_remediation_creation::Target{address:config.address,token:&token,key:crate::forgejo::remediation_provenance::Key{id:&job.key_id,secret:secret.as_bytes(),tenant:&job.tenant,agent:&job.worker}};
+                        match host.tick_forgejo_remediation(&binding,&target,cursor.as_deref(),&now,&request) {
+                            Ok(report)=>{
+                                *cursor=report.next;
+                                if report.created+report.admitted+report.advanced>0 {eprintln!("Forgejo remediation: {} created, {} admitted, {} transitions",report.created,report.admitted,report.advanced);}
+                                for (_,error) in report.deferred {
+                                    if error==super::execution_claim::Error::Forbidden {eprintln!("Forgejo remediation halted: authorization rejected");return;}
+                                    eprintln!("Forgejo remediation deferred: {error:?}");
+                                }
+                            }
+                            Err(super::execution_claim::Error::Forbidden)=>{eprintln!("Forgejo remediation halted: authorization rejected");return;}
+                            Err(error)=>eprintln!("Forgejo remediation scan deferred: {error:?}"),
                         }
                     }
                     for (job,subject) in config.owners.iter().zip(&owner_subjects) {

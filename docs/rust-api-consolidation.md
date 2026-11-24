@@ -4791,3 +4791,32 @@ They exercise lost status/comment responses, read-only reconciliation without
 repeated writes, exact completion text, destination mismatch, altered provenance,
 unchanged worker records and confirmed workflow transitions. Strict Clippy
 passed for all targets.
+
+### Background remediation scheduler
+
+The existing Forgejo worker now accepts explicit `remediation_repositories`
+enrollments. Each binds a tenant, workspace, repository, author worker, model
+and file-backed provenance key. Duplicate repository/worker routes, unbounded
+configuration and relative secret paths are rejected. Service and Forgejo
+credentials and the provenance secret are reloaded each cycle; the service
+principal remains pinned. The provenance file is read as exact UTF-8 bytes,
+without trimming or logging its contents.
+
+The scheduler scans at most 32 accepted requests per call, with a head cursor
+for fair continuation after failures. Each request advances one lifecycle step:
+remote creation, native run admission, observation/timeout, queued cancellation,
+finalization, or retry expiry. Every operation rechecks the accepted binding
+and workspace authorization. Completed workflows do not dispatch again. The
+worker stops on identity/authorization rejection and reports other deferrals
+without logging request prompts or secrets.
+
+The public remediation HTTP route remains to be connected. The scheduler
+consumes the durable inbox already implemented; configuration alone does not
+create a request.
+
+Validation: all eight Forgejo configuration tests passed. The PostgreSQL
+remediation lifecycle fixture passed in completed, failed/retry-expiry,
+queued-cancellation and stage-timeout modes, driving successful transitions
+through the scheduler. Its pagination checks process 35 rejected requests over
+two batches without losing the completed workflow behind them.
+Strict Clippy checks passed for all Rust targets.

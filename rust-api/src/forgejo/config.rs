@@ -1,4 +1,5 @@
 //! Operator-owned configuration; request/task metadata never supplies destinations.
+mod remediation;
 use crate::json::{self, Object, Value};
 use std::{
     fs::File,
@@ -59,6 +60,7 @@ pub(crate) struct IssueRepository {
     pub(crate) clone_url: String,
 }
 pub struct Config {
+    pub(crate) remediations: Vec<remediation::Repository>,
     pub(crate) issues: Vec<IssueRepository>,
     pub(crate) address: SocketAddr,
     pub(crate) forgejo_token: PathBuf,
@@ -88,6 +90,7 @@ impl Config {
         let Value::Object(mut root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
         };
+        let remediations = remediation::parse(root.remove("remediation_repositories"))?;
         let issue_rows = match root.remove("issue_repositories") {
             None => Vec::new(),
             Some(Value::Array(rows)) if rows.len() <= 128 => rows,
@@ -146,7 +149,7 @@ impl Config {
         let Some(Value::Array(rows)) = root.get("bindings") else {
             return Err(());
         };
-        if (rows.is_empty() && issue_rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty() && task_jobs.is_empty()) || issue_rows.len()+rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len()+task_jobs.len() > 128 {
+        if (remediations.is_empty() && rows.is_empty() && issue_rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty() && task_jobs.is_empty()) || remediations.len()+issue_rows.len()+rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len()+task_jobs.len() > 128 {
             return Err(());
         }
         let mut issues = Vec::new();
@@ -340,6 +343,7 @@ impl Config {
             merges.push(AutoMerge{tenant,workspace,repository,review_workspace,api_base,required});
         }
         Ok(Self {
+            remediations,
             issues,
             address,
             forgejo_token,
@@ -567,6 +571,24 @@ mod issue_tests {
         let Some(Value::Array(mut rows))=root.remove("issue_repositories") else {panic!()};
         rows.push(rows[0].clone());
         root.insert("issue_repositories".into(),Value::Array(rows));
+        assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod remediation_tests {
+    use super::*;
+    const SOURCE:&str=r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/f","service_token_file":"/run/s","interval_seconds":5,"bindings":[],"remediation_repositories":[{"tenant_id":"tenant","workspace_id":"workspace","repository":"owner/repo","worker":"author","model":"provider:model","provenance_key_id":"key","provenance_secret_file":"/run/provenance"}]}"#;
+    #[test]
+    fn remediation_only_configuration_is_explicit_and_bounded() {
+        let config=Config::parse(SOURCE).unwrap();assert_eq!(config.remediations.len(),1);
+        let job=&config.remediations[0];assert_eq!(job.tenant,"tenant");assert_eq!(job.worker,"author");assert_eq!(job.key_id,"key");assert_eq!(job.secret_file,PathBuf::from("/run/provenance"));
+        for (old,new) in [("/run/provenance","relative"),("workspace\"","global\""),("owner/repo","owner/../repo"),("provenance_key_id","unknown_field")] {
+            assert!(Config::parse(&SOURCE.replace(old,new)).is_err());
+        }
+        let Value::Object(mut root)=json::parse(SOURCE).unwrap() else {panic!()};
+        let Some(Value::Array(mut jobs))=root.remove("remediation_repositories") else {panic!()};
+        jobs.push(jobs[0].clone());root.insert("remediation_repositories".into(),Value::Array(jobs));
         assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
     }
 }

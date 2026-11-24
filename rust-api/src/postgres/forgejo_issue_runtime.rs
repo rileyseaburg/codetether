@@ -256,6 +256,25 @@ impl<A: Authenticate> Runtime<A> {
         )
     }
 
+    pub fn tick_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        target: &super::forgejo_remediation_creation::Target<'_>,
+        after: Option<&str>,
+        now: &crate::timestamp::Timestamp,
+        credential: &Request,
+    ) -> Result<super::forgejo_remediation_scheduler::Report, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_remediation_scheduler::tick(
+            &self.database,
+            binding,
+            target,
+            after,
+            now,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
     /// Confirm terminal status and completion comment before closing the workflow.
     pub fn finalize_forgejo_remediation(
         &self,
