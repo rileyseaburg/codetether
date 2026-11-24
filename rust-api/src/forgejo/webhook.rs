@@ -90,9 +90,8 @@ fn number(value: Option<&Value>) -> Result<u64, Error> {
     }
     Ok(n)
 }
-/// Returns None for authenticated ping, unsupported events/actions and bot retry
-/// requests. Callers still enforce repository enrollment and service authorization.
-pub fn verify(request: &Request, secret: &[u8]) -> Result<Option<Event>, Error> {
+/// Shared signature verification for PR and workflow-control deliveries.
+pub(crate) fn verify_signature(request: &Request, secret: &[u8]) -> Result<(), Error> {
     if secret.is_empty() || secret.len() > 4096 {
         return Err(Error::Configuration);
     }
@@ -125,6 +124,12 @@ pub fn verify(request: &Request, secret: &[u8]) -> Result<Option<Event>, Error> 
     if difference != 0 {
         return Err(Error::Signature);
     }
+    Ok(())
+}
+
+/// Parse a PR delivery only after authenticating its exact body bytes.
+pub fn verify(request: &Request, secret: &[u8]) -> Result<Option<Event>, Error> {
+    verify_signature(request, secret)?;
     let event = header(request, &["x-forgejo-event", "x-gitea-event"])?;
     let Value::Object(root) =
         json::parse(std::str::from_utf8(&request.body).map_err(|_| Error::Invalid)?)

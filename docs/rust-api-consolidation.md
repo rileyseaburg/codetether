@@ -3192,3 +3192,23 @@ activate a Rust HTTP control endpoint.
 Validation passed: all five Temporal HTTP integration tests, including exact
 cancel/retry payloads, pinned execution, invalid input and denied authorization;
 strict Clippy across all Rust targets. No live Temporal mutation was performed.
+
+## Authenticate native Forgejo control requests
+
+Added the Rust control parser for the existing signed cancel/retry endpoint.
+PR events and controls share the same constant-time HMAC verification. Controls
+retain the five-minute timestamp window and produce a private, authenticated
+value with the task, action, attribution, request ID and exact-body digest.
+Missing request IDs from older senders get a deterministic digest ID. Unsigned
+delivery headers cannot alter that identity. Strict integer types, bounded
+strings and bodies, duplicate-key rejection, exact routing and ambiguous-header
+rejection prevent malformed controls from reaching execution.
+
+The parser grants no tenant authority and does not claim replay protection.
+Durable admission and retry ownership checks are still needed before the native
+control route can replace Python. No Python endpoint was removed in this step.
+
+Validation passed: 22 Forgejo unit tests covering existing PR verification and
+new control contracts, timestamp boundaries, tampering, aliases, malformed
+inputs and deterministic legacy IDs; strict Clippy across all targets. No live
+Forgejo or Temporal action was sent.

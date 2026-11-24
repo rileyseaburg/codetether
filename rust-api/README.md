@@ -10318,3 +10318,15 @@ This is a transport primitive, not an activated public control route. The Python
 stores requests, verifies the signed delivery, resolves tenant authority, and
 checks that retry still owns the issue execution. Callers must retain the exact
 request ID, run ID and payload when retrying an uncertain send.
+
+`forgejo::control::verify` now authenticates the incoming control request without
+performing I/O. It reuses PR webhook HMAC verification (including Forgejo/Gitea
+header aliases), requires the exact control path and POST, bounds the body to
+16 KiB, and applies the existing ±300-second timestamp tolerance. Task IDs and
+timestamps must be positive signed-64-bit-range JSON integers. Request IDs are
+bounded to 255 ASCII letters, digits, hyphens, underscores or periods, excluding
+`.` and `..`; missing or empty IDs receive a stable body-digest ID. Optional
+`requested_by` is bounded text and is attribution only, never authorization.
+Duplicate JSON keys and ambiguous signature headers are rejected. Repository,
+tenant and Temporal destination are not inferred from this payload. This parser
+does not itself prevent replay or activate the HTTP route.
