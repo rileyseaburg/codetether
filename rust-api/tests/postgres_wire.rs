@@ -352,6 +352,15 @@ fn native_execution_repository_reads_cancels_and_tracks_commit_failures() {
     })
     .unwrap();
     assert_eq!(store.list().unwrap().len(), 4);
+    let initial = store.get("own").unwrap().unwrap();
+    assert_eq!(initial.status(), codetether_api::execution::Status::Pending);
+    observer.borrow_mut().batch("UPDATE tasks SET status='completed',result='externally completed' WHERE id='own'").unwrap();
+    let refreshed = store.get("own").unwrap().unwrap();
+    assert_eq!(refreshed.status(), codetether_api::execution::Status::Completed);
+    let Value::Object(fields) = refreshed.to_value() else { panic!("task object") };
+    assert_eq!(fields["result"], Value::String("externally completed".into()));
+    assert_eq!(initial.status(), codetether_api::execution::Status::Pending);
+    observer.borrow_mut().batch("UPDATE tasks SET status='pending',result=NULL WHERE id='own'").unwrap();
     assert!(store.get("foreign").unwrap().is_none());
     let resource = store.resolve("own").unwrap();
     assert!(matches!(resource.scope, ResourceScope::Tenant(ref id) if id == "t1"));

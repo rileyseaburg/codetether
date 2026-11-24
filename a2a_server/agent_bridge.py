@@ -1,24 +1,9 @@
-"""
-Agent Bridge - Integrates CodeTether agent with A2A Server
+"""Legacy workspace registry and task creation for Python Forgejo producers.
 
-This module retains task and workspace persistence for Python producers
-during migration. Local process supervision and model discovery are owned
-by the native Rust API.
-
-Architecture:
-- Workers sync workspaces, tasks, and sessions to PostgreSQL (via database.py)
-- Bridge reads from PostgreSQL for a consistent view across replicas
-- No SQLite persistence - all durable storage is in PostgreSQL
-- In-memory caches are used for performance but are not authoritative
-
-Production usage:
-- Configure DATABASE_URL environment variable to point to PostgreSQL
-- Workers register workspaces and sync session state to PostgreSQL
-- Multiple server replicas can read the same PostgreSQL data
-- Monitor API queries PostgreSQL directly for session listings
+Rust owns task reads, execution updates and event delivery. The remaining
+workspace cache supports legacy dispatch until those producers migrate.
 """
 
-import asyncio
 import json
 import logging
 import os
@@ -27,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Callable
+from typing import Any, Dict, List, Optional
 
 
 # Import PostgreSQL database module
@@ -237,26 +222,13 @@ class AgentBridge:
     """
     Bridge between A2A Server and CodeTether agent.
 
-    Manages workspace registrations, task queues, and triggers agents
-    through the CodeTether HTTP API. Supports watch mode where agents
-    poll for tasks.
+    Retains workspace registration and task creation for legacy dispatch.
     """
 
     def __init__(self):
         """Initialize persistence caches for remaining Python producers."""
         # In-memory caches (populated from PostgreSQL on demand)
         self._codebases: Dict[str, RegisteredCodebase] = {}
-        self._tasks: Dict[str, AgentTask] = {}  # task_id -> task
-        self._codebase_tasks: Dict[
-            str, List[str]
-        ] = {}  # codebase_id -> [task_ids]
-
-
-        # Event callbacks
-        self._on_status_change: List[Callable] = []
-        self._on_message: List[Callable] = []
-        self._on_task_update: List[Callable] = []
-
         logger.info('Legacy bridge using PostgreSQL persistence')
 
     async def _save_codebase(self, codebase: RegisteredCodebase):
@@ -322,78 +294,6 @@ class AgentBridge:
             )
         except Exception as e:
             logger.error(f'Failed to save task to PostgreSQL: {e}')
-
-    def _task_from_db_row(self, row: Dict[str, Any]) -> AgentTask:
-        """Convert a database row to an AgentTask object."""
-
-        def parse_dt(val):
-            if val is None:
-                return None
-            if isinstance(val, datetime):
-                return val
-            if isinstance(val, str):
-                # Handle ISO format with or without timezone
-                try:
-                    return datetime.fromisoformat(val.replace('Z', '+00:00'))
-                except ValueError:
-                    return datetime.strptime(val, '%Y-%m-%dT%H:%M:%S.%f')
-            return None
-
-        metadata = row.get('metadata') or {}
-        if not isinstance(metadata, dict):
-            metadata = {}
-
-        return AgentTask(
-            id=row['id'],
-            codebase_id=row.get('workspace_id')
-            or row.get('codebase_id')
-            or 'global',
-            title=row.get('title', ''),
-            prompt=row.get('prompt', row.get('title', '')),
-            agent_type=row.get('agent_type', 'build'),
-            status=AgentTaskStatus(row.get('status', 'pending')),
-            model=metadata.get('model'),
-            priority=row.get('priority', 0),
-            created_at=parse_dt(row.get('created_at')) or datetime.utcnow(),
-            started_at=parse_dt(row.get('started_at')),
-            completed_at=parse_dt(row.get('completed_at')),
-            result=row.get('result'),
-            error=row.get('error'),
-            session_id=row.get('session_id'),
-            metadata=metadata,
-            target_agent_name=metadata.get('target_agent_name'),
-            model_ref=metadata.get('model_ref'),
-            model_used=metadata.get('model_used'),
-        )
-
-    async def _load_task_from_db(self, task_id: str) -> Optional[AgentTask]:
-        """Load a task from PostgreSQL and cache it in memory.
-
-        IMPORTANT: Does NOT overwrite an existing in-memory task, because the
-        in-memory version may have been updated (e.g., status=completed) but
-        not yet flushed to the database.
-        """
-        # If already in memory, return that version (it may be more current)
-        existing = self._tasks.get(task_id)
-        if existing is not None:
-            return existing
-        try:
-            row = await db.db_get_task(task_id)
-            if row:
-                task = self._task_from_db_row(row)
-                # Cache in memory only if still absent (race guard)
-                if task_id not in self._tasks:
-                    self._tasks[task_id] = task
-                else:
-                    return self._tasks[task_id]
-                if task.codebase_id not in self._codebase_tasks:
-                    self._codebase_tasks[task.codebase_id] = []
-                if task_id not in self._codebase_tasks[task.codebase_id]:
-                    self._codebase_tasks[task.codebase_id].append(task_id)
-                return task
-        except Exception as e:
-            logger.error(f'Failed to load task {task_id}: {e}')
-        return None
 
     async def _load_codebases_from_db(self):
         """Load workspaces from PostgreSQL into the in-memory cache, per-tenant.
@@ -490,43 +390,6 @@ class AgentBridge:
             )
         except Exception as e:
             logger.error(f'Failed to load workspaces from PostgreSQL: {e}')
-
-    async def _load_tasks_from_db(
-        self,
-        codebase_id: Optional[str] = None,
-        status: Optional[str] = None,
-        limit: int = 100,
-    ) -> List[AgentTask]:
-        """Load tasks from PostgreSQL and cache them in memory."""
-        try:
-            rows = await db.db_list_tasks(
-                workspace_id=codebase_id,
-                status=status,
-                limit=limit,
-            )
-            tasks = []
-            for row in rows:
-                # Prefer in-memory version (it may have updates not yet in DB)
-                existing = self._tasks.get(row.get('id') or row.get('task_id'))
-                if existing is not None:
-                    tasks.append(existing)
-                    continue
-                task = self._task_from_db_row(row)
-                # Cache in memory only if still absent (race guard)
-                if task.id not in self._tasks:
-                    self._tasks[task.id] = task
-                else:
-                    tasks.append(self._tasks[task.id])
-                    continue
-                if task.codebase_id not in self._codebase_tasks:
-                    self._codebase_tasks[task.codebase_id] = []
-                if task.id not in self._codebase_tasks[task.codebase_id]:
-                    self._codebase_tasks[task.codebase_id].append(task.id)
-                tasks.append(task)
-            return tasks
-        except Exception as e:
-            logger.error(f'Failed to load tasks from PostgreSQL: {e}')
-        return []
 
     async def register_codebase(
         self,
@@ -649,10 +512,6 @@ class AgentBridge:
         """Get a registered codebase by ID."""
         return self._codebases.get(codebase_id)
 
-    def list_codebases(self) -> List[RegisteredCodebase]:
-        """List all registered codebases."""
-        return list(self._codebases.values())
-
     # ------------------------------------------------------------------
     # Workspace compatibility API
     # ------------------------------------------------------------------
@@ -678,28 +537,6 @@ class AgentBridge:
 
     def get_workspace(self, workspace_id: str) -> Optional[RegisteredCodebase]:
         return self.get_codebase(workspace_id)
-
-    def list_workspaces(self) -> List[RegisteredCodebase]:
-        return self.list_codebases()
-
-    def on_status_change(self, callback: Callable):
-        """Register a callback for status changes."""
-        self._on_status_change.append(callback)
-
-    def on_message(self, callback: Callable):
-        """Register a callback for agent messages."""
-        self._on_message.append(callback)
-
-    async def _notify_status_change(self, codebase: RegisteredCodebase):
-        """Notify registered callbacks of status change."""
-        for callback in self._on_status_change:
-            try:
-                if asyncio.iscoroutinefunction(callback):
-                    await callback(codebase)
-                else:
-                    callback(codebase)
-            except Exception as e:
-                logger.error(f'Error in status change callback: {e}')
 
     # ========================================
     # Task Management
@@ -771,80 +608,12 @@ class AgentBridge:
             model_ref=model_ref,
         )
 
-        self._tasks[task_id] = task
-
-        # Add to codebase task list
-        if codebase_id not in self._codebase_tasks:
-            self._codebase_tasks[codebase_id] = []
-        self._codebase_tasks[codebase_id].append(task_id)
-
         # Persist to database
         await self._save_task(task)
 
         logger.info(f'Created task {task_id} for {codebase_name}: {title}')
 
-        # Notify callbacks
-        asyncio.create_task(self._notify_task_update(task))
-
         return task
-
-    async def get_task(self, task_id: str) -> Optional[AgentTask]:
-        """Get a task by ID, refreshing replica-local cache from PostgreSQL."""
-        try:
-            row = await db.db_get_task(task_id)
-            if row:
-                task = self._task_from_db_row(row)
-                self._tasks[task_id] = task
-                if task.codebase_id not in self._codebase_tasks:
-                    self._codebase_tasks[task.codebase_id] = []
-                if task_id not in self._codebase_tasks[task.codebase_id]:
-                    self._codebase_tasks[task.codebase_id].append(task_id)
-                return task
-        except Exception as exc:
-            logger.warning(
-                'Failed to refresh task %s from PostgreSQL: %s', task_id, exc
-            )
-
-        # Keep reads available during a transient database outage. Mutations
-        # persist before returning, so the local cache is the safest degraded read.
-        return self._tasks.get(task_id)
-
-    async def list_tasks(
-        self,
-        codebase_id: Optional[str] = None,
-        status: Optional[AgentTaskStatus] = None,
-    ) -> List[AgentTask]:
-        """List tasks, optionally filtered by codebase or status. Loads from database."""
-        # Load tasks from database (this also caches them in memory)
-        status_str = status.value if status else None
-        tasks = await self._load_tasks_from_db(
-            codebase_id=codebase_id,
-            status=status_str,
-            limit=1000,  # Reasonable limit
-        )
-
-        # Sort by priority (desc) then created_at (asc)
-        tasks.sort(key=lambda t: (-t.priority, t.created_at))
-
-        return tasks
-
-    def on_task_update(self, callback: Callable):
-        """Register a callback for task updates."""
-        self._on_task_update.append(callback)
-
-    async def _notify_task_update(self, task: AgentTask):
-        """Notify registered callbacks of task updates."""
-        # Notify registered callbacks
-        for callback in self._on_task_update:
-            try:
-                if asyncio.iscoroutinefunction(callback):
-                    await callback(task)
-                else:
-                    callback(task)
-            except Exception as e:
-                logger.error(f'Error in task update callback: {e}')
-
-
 
 # Global bridge instance
 _bridge: Optional[AgentBridge] = None

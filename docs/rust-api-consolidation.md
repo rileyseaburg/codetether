@@ -5690,3 +5690,25 @@ metadata persistence, partial dispatch repair, workflow projections, native
 cancellation forwarding and task ordering. Strict native Clippy passes.
 The full native runtime integration test also passes (202.87 seconds), including
 the new execution-timestamp assertions.
+
+### Remove the legacy task cache and callback layer
+
+The Python bridge now retains workspace registration and task creation for its
+remaining Forgejo producer. Removed unused task detail/list readers, database
+row hydration, the replica-local task cache, workspace-list aliases and event
+callback registries. No application callers remained for those interfaces.
+Creation no longer schedules a callback coroutine with no subscribers.
+
+Removed the unused monitor ingest-token and current-user helpers; the monitor
+module retains its workspace startup/rehydration support. This does not change
+the active policy middleware or native authentication.
+
+Replaced the Python cache-refresh test with an explicit native PostgreSQL
+regression: after an independent connection updates task status and result,
+the same repository returns the new state while the prior value stays unchanged.
+The surrounding native test also checks tenant exclusions, cancellation and
+commit failures. It passes against a disposable database (5.76 seconds).
+All 76 focused Python regressions and strict native Clippy pass. A direct
+AgentBridge.create_task smoke check with mocked persistence confirms that the
+remaining producer writes a pending task and preserves model/source metadata.
+The full application migration is still incomplete.

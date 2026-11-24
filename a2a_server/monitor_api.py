@@ -5,10 +5,8 @@ Legacy archive extraction is documented in rust-api/README.md.
 """
 
 import logging
-import os
-from functools import lru_cache
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter
 
 
 # Import PostgreSQL persistence layer
@@ -116,95 +114,6 @@ async def agent_startup():
         logger.warning(f'Failed to load workspaces on startup: {e}')
 
 
-@lru_cache(maxsize=1)
-def _get_auth_tokens_set() -> set:
-    """Return the set of configured auth tokens (values only)."""
-    raw = os.environ.get('A2A_AUTH_TOKENS')
-    if not raw:
-        return set()
-    tokens: set = set()
-    for pair in raw.split(','):
-        pair = pair.strip()
-        if not pair:
-            continue
-        if ':' in pair:
-            _, token = pair.split(':', 1)
-            token = token.strip()
-            if token:
-                tokens.add(token)
-    return tokens
-
-
-def _require_ingest_auth(request: Request) -> None:
-    """Optionally require Bearer auth when A2A_AUTH_TOKENS is configured."""
-    tokens = _get_auth_tokens_set()
-    if not tokens:
-        return
-    auth = (
-        request.headers.get('authorization')
-        or request.headers.get('Authorization')
-        or ''
-    )
-    if not auth.startswith('Bearer '):
-        raise HTTPException(status_code=401, detail='Missing Bearer token')
-    token = auth.removeprefix('Bearer ').strip()
-    if not token or token not in tokens:
-        raise HTTPException(status_code=403, detail='Invalid token')
-
-
-# ========================================
-# Agent Task Management Endpoints
-# ========================================
-
-
-async def get_current_policy_user(request: Request) -> dict:
-    """Return the OIDC/self-service/API-key user resolved by policy middleware."""
-    user = getattr(request.state, 'policy_user', None)
-    if user:
-        return user
-
-    from .policy import _resolve_user as resolve_policy_user
-
-    user = await resolve_policy_user(request)
-    if not user:
-        raise HTTPException(status_code=401, detail='Authentication required')
-    return user
-
-
-# ========================================
-# Session Management Endpoints
-# ========================================
-
-
-# Helper function to integrate monitoring with existing A2A server
-
-
-# ========================================
-# Worker Registration & Management
-# ========================================
-
-
-# Worker profiles and agent definition CRUD are served by the native Rust API.
-
-
-# ========================================
-# Task Reaper / Stuck Task Recovery
-# ========================================
-
-
-# ========================================
-# Authentication & User Session Management
-# ========================================
-
-# Authentication status and OIDC login are served by the native Rust API.
-
-
-# Provider credentials and workspace transfers are served by the native Rust API.
-
-# Voice sessions are served by the native Rust API.
-
-
-# Export the monitoring service, routers and helpers
 __all__ = [
     'agent_router',
     'agent_router_alias',  # backward-compat alias for agent_router
