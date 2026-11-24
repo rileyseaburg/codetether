@@ -60,3 +60,5 @@ pub mod issue_closure;
 pub mod finalization;
 
 pub mod issue_pr;
+
+pub mod remediation;

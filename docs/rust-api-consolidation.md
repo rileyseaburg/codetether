@@ -4488,3 +4488,27 @@ and completion-comment delivery. A changed recovery/native-request binding is
 rejected, and finalization preserves all task records. Failed-recovery and
 no-recovery owner finalization regressions passed. Strict Clippy passed for all
 targets. Multiple recovery rounds still need explicit end-to-end validation.
+
+### Author-directed remediation contract
+
+The cutover audit identified a separate Python entry point for author-directed
+`review-remediation`. The issue workflow journal currently initializes only
+ordinary issue/PR work; the presence of a Remediate state alone does not provide
+this endpoint or its admission path.
+
+`forgejo::remediation::Request` now validates the request in std-only Rust:
+repository, Git object ID, bounded author/session routing, provenance ID,
+signer, prompt, stable unique finding IDs and exact finding counts. Git SHA-1
+and SHA-256 IDs are accepted and normalized. Unknown fields and control-bearing
+signers are rejected. Finding IDs have a 128-byte bound. Metadata extraction
+returns claims only, without setting `provenance_verified` or accepting a
+caller-selected destination.
+
+This is not yet an HTTP handler. Trusted author/session verification, durable
+remote-task creation with remediation metadata, journal admission, execution
+and endpoint cutover remain necessary before deleting the Python endpoint.
+
+Validation: four Rust unit tests cover valid requests, claimed-versus-verified
+metadata, unsafe routing, injected authority fields, checklist mismatch and
+duplicates, prompt bounds and both Git object ID lengths.
+Strict Clippy passed for all targets.
