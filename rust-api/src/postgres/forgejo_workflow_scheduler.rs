@@ -145,8 +145,26 @@ pub fn tick(
                         report.advanced += u64::from(expired.advanced);
                     }
                 }
+                Phase::Wait(Stage::Review) => {
+                    let result = super::forgejo_prepare_observation::observe_review(
+                        config,
+                        b,
+                        key,
+                        &mut authorize,
+                    )?;
+                    report.advanced += u64::from(result.advanced);
+                    if !result.advanced {
+                        let expired = super::forgejo_workflow_timer::expire_stage(
+                            config,
+                            b,
+                            key,
+                            &mut authorize,
+                        )?;
+                        report.advanced += u64::from(expired.advanced);
+                    }
+                }
                 Phase::Cancel {
-                    stage: stage @ (Stage::Prepare | Stage::Code),
+                    stage: stage @ (Stage::Prepare | Stage::Code | Stage::Review),
                     ..
                 } => {
                     let result = super::forgejo_prepare_observation::cancel_pending(

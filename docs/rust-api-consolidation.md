@@ -4043,3 +4043,22 @@ rejection, late authorization rollback with unchanged task count, scheduler
 admission, same-task replay, and checks of the saved review head, parent,
 workflow receipt and queued run. No live review was dispatched.
 Strict Clippy passed for all targets.
+
+### Observe native direct-review results
+
+Direct review tasks now feed their authoritative task/run terminal state back
+into the workflow. Observation validates the saved PR number, branch and head,
+parent task and workflow identity before parsing the existing review verdict
+format. It records the terminal event with a review-round-specific ID; successful
+review execution enters PublishReview rather than treating the verdict as merge
+permission. Direct reviews also use the existing wait deadline and unclaimed
+cancellation paths. Review-owner tasks are excluded from this direct observer.
+
+Review publication and the fix loop still need native workflow wiring. This
+change does not publish a remote review or claim a pull request was approved.
+
+Validation: the PostgreSQL workflow test passed with pending-review no-op,
+completed-task/queued-run rejection, changed-head rejection, late authorization
+rollback, scheduler-driven terminal observation, persisted approved verdict and
+replay without a second event. The resulting phase is PublishReview.
+Strict Clippy passed for all targets.

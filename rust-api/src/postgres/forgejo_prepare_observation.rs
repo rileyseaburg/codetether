@@ -37,6 +37,14 @@ pub fn observe_code(
 ) -> Result<Observed, Error> {
     observe_stage(config, b, key, Stage::Code, None, authorize)
 }
+pub fn observe_review(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    observe_stage(config, b, key, Stage::Review, None, authorize)
+}
 /// Cancel only work that has not been claimed. Running work remains pending
 /// until the worker cancellation protocol acknowledges termination.
 pub fn cancel_pending(
@@ -60,6 +68,7 @@ fn observe_stage(
     let (stage_name, agent_type) = match stage {
         Stage::Prepare => ("prepare", "clone_repo"),
         Stage::Code => ("code", "build"),
+        Stage::Review => ("review", "review"),
         _ => return Err(Error::Invalid),
     };
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
@@ -90,7 +99,7 @@ fn observe_stage(
         || text(metadata, "workflow_stage")? != Some(stage_name)
         || metadata.get("workflow_attempt") != Some(&u64::from(snapshot.state.attempt()).into())
         || text(task, "agent_type")? != Some(agent_type)
-        || (stage == Stage::Code
+        || (matches!(stage, Stage::Code | Stage::Review)
             && text(metadata, "parent_task_id")? != Some(snapshot.state.parent_task()))
     {
         return Err(Error::Forbidden);
@@ -98,6 +107,20 @@ fn observe_stage(
     let creation=one(&mut c,"SELECT to_jsonb(r) FROM forgejo_task_creation r WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
     if metadata.get("forgejo_agent_task_id") != creation.get("remote_task_id") {
         return Err(Error::Conflict);
+    }
+    if stage == Stage::Review {
+        if metadata.get("review_owner") == Some(&Value::Bool(true)) {
+            return Err(Error::Conflict);
+        }
+        let saved=one(&mut c,"SELECT snapshot FROM forgejo_workflow_review_targets WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4",&[Some(b.tenant),Some(b.repository),Some(key),Some(snapshot.state.parent_task())])?.ok_or(Error::Conflict)?;
+        let pr = crate::forgejo::pull_request::PullRequest::from_snapshot(saved)
+            .map_err(|_| Error::Conflict)?;
+        if text(metadata, "pr_head_sha")? != Some(pr.head_sha.as_str())
+            || text(metadata, "branch_name")? != Some(pr.branch.as_str())
+            || metadata.get("pr_number") != Some(&pr.number.into())
+        {
+            return Err(Error::Conflict);
+        }
     }
     let task_status = text(task, "status")?.ok_or(Error::Conflict)?;
     let mut status = match task_status {
@@ -144,7 +167,20 @@ fn observe_stage(
             Event::Terminal {
                 task: task_id,
                 status,
-                verdict: Verdict::Unknown,
+                verdict: if stage == Stage::Review {
+                    let result = text(task, "result")?.unwrap_or("");
+                    if result.len() > 1024 * 1024 {
+                        return Err(Error::Invalid);
+                    }
+                    match crate::forgejo::review::verdict(result) {
+                        Some("APPROVED") => Verdict::Approved,
+                        Some("CHANGES_REQUESTED") => Verdict::ChangesRequested,
+                        Some("BLOCKED") => Verdict::Blocked,
+                        _ => Verdict::Unknown,
+                    }
+                } else {
+                    Verdict::Unknown
+                },
                 review_owner: false,
             }
         };
@@ -153,7 +189,15 @@ fn observe_stage(
             b,
             key,
             Some(Delivery {
-                id: &format!("{stage_name}-terminal:{}", snapshot.state.attempt()),
+                id: &if stage == Stage::Review {
+                    format!(
+                        "review-terminal:{}:{}",
+                        snapshot.state.attempt(),
+                        snapshot.state.fix_round()
+                    )
+                } else {
+                    format!("{stage_name}-terminal:{}", snapshot.state.attempt())
+                },
                 expected_revision: snapshot.revision,
                 event: &event,
             }),

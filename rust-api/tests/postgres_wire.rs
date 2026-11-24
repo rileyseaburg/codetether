@@ -22324,6 +22324,22 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let admitted=review_admission::admit(&config,&binding,&key,&target,&now,|_|Ok(())).unwrap();assert!(!admitted.created);
     assert_eq!(c.query("SELECT agent_type,metadata->>'pr_head_sha',metadata->>'parent_task_id',metadata->>'native_workflow_receipt' FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("review".into()),Some("b".repeat(40)),Some(code.task.clone()),Some(key.clone())]]);
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap().rows,vec![vec![Some("queued".into())]]);
+    assert!(!observation::observe_review(&config,&binding,&key,|_|Ok(())).unwrap().advanced);
+    c.query("UPDATE tasks SET status='completed',result='FINAL VERDICT: APPROVED' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(observation::observe_review(&config,&binding,&key,|_|Ok(())),Err(Error::Conflict));
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{pr_head_sha}','\"cccccccccccccccccccccccccccccccccccccccc\"') WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(observation::observe_review(&config,&binding,&key,|_|Ok(())),Err(Error::Conflict));
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{pr_head_sha}','\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"') WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    let mut checks=0;
+    assert_eq!(observation::observe_review(&config,&binding,&key,|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+    let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+    assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+    let reviewed=observation::observe_review(&config,&binding,&key,|_|Ok(())).unwrap();
+    assert!(!reviewed.advanced);assert_eq!(reviewed.snapshot.revision,7);
+    assert_eq!(reviewed.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::PublishReview{recovery_owner:false});
+    assert_eq!(c.query("SELECT payload->>3,payload->>4 FROM forgejo_workflow_events WHERE event_id='review-terminal:1:0'",&[]).unwrap().rows,vec![vec![Some("approved".into()),Some("false".into())]]);
+
 
 
 
