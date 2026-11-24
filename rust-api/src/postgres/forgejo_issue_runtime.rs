@@ -256,6 +256,47 @@ impl<A: Authenticate> Runtime<A> {
         )
     }
 
+    /// Confirm terminal status and completion comment before closing the workflow.
+    pub fn finalize_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        head: &str,
+        target: &super::forgejo_remediation_creation::Target<'_>,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_observation::Observed, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        let snapshot = super::forgejo_workflow_journal::advance_remediation(
+            &self.database,
+            binding,
+            head,
+            None,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )?;
+        if !matches!(
+            snapshot.state.phase(),
+            crate::forgejo::workflow::Phase::Finalize { .. }
+        ) {
+            return Ok(super::forgejo_prepare_observation::Observed {
+                snapshot,
+                advanced: false,
+            });
+        }
+        super::forgejo_finalization_status::deliver_remediation(
+            &self.database,
+            binding,
+            head,
+            target,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )?;
+        super::forgejo_finalization_comment::deliver_remediation(
+            &self.database,
+            binding,
+            head,
+            target,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
     pub fn expire_forgejo_remediation_stage(
         &self,
         binding: &Binding<'_>,

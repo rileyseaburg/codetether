@@ -10735,4 +10735,6 @@ build run and records its dispatch in the shared workflow journal atomically.
 Observation now verifies the admitted task/run and saved session claims before
 advancing to finalization; cancellation can stop an unclaimed queued run.
 Stage and retry deadlines use committed journal timestamps and the database clock.
-Finalization delivery, scheduler integration and HTTP routing remain unfinished.
+Finalization reuses durable status/comment receipts and reconciles uncertain
+writes before completing the workflow. Scheduler integration and HTTP routing
+remain unfinished.

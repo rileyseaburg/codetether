@@ -23368,6 +23368,54 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{resume_session_id}','\"other-session\"'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
     assert_eq!(observe_remediation(&config,&binding,request.head(),|_|Ok(())),Err(Error::Conflict));
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{resume_session_id}','\"author-session\"'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    let finalize=|terminal:&str| {
+        use codetether_api::postgres::{forgejo_finalization_status as fs,forgejo_finalization_comment as fc};
+        let state=journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap();
+        let expected=codetether_api::forgejo::comments::WorkflowComment::new(81,&state.state).unwrap().body().to_owned();
+        let listener=std::net::TcpListener::bind(target.address).unwrap();
+        let active=admitted.task.clone();let terminal=terminal.to_owned();
+        let mut records=db.connect();
+        let before=records.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows;
+        let mut observer=db.connect();
+        let server=std::thread::spawn(move|| {
+            let running=format!(r#"{{"id":81,"status":"running","external_task_id":"{active}"}}"#);
+            let finished=format!(r#"{{"id":81,"status":"{terminal}","external_task_id":"{active}"}}"#);
+            for (method,status,body) in [("GET",200,running.as_str()),("PATCH",503,"{}"),("GET",200,running.as_str()),("GET",200,finished.as_str())] {
+                let(socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);let r=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(r.method,method);assert_eq!(r.target,"/api/v1/repos/owner/repo/agent/tasks/81");
+                assert_eq!(observer.query("SELECT count(*)::text FROM forgejo_finalization_status",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+                if method=="PATCH" {let Value::Object(p)=json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap() else {panic!()};assert_eq!(p.len(),2);assert_eq!(p["external_task_id"],Value::String(active.clone()));assert_eq!(p["status"],Value::String(terminal.clone()));}
+                write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+            let found=format!(r#"[{{"id":88,"body":{}}}]"#,json::encode(&Value::String(expected.clone())));
+            for (method,path,status,body) in [
+                ("GET","/api/v1/repos/owner/repo/issues/7/comments?page=1&limit=50",200,"[]"),
+                ("POST","/api/v1/repos/owner/repo/issues/7/comments",503,"{}"),
+                ("GET","/api/v1/repos/owner/repo/issues/7/comments?page=1&limit=50",200,"[]"),
+                ("GET","/api/v1/repos/owner/repo/issues/7/comments?page=1&limit=50",200,found.as_str()),
+                ("GET","/api/v1/repos/owner/repo/issues/7/comments?page=2&limit=50",200,"[]"),
+            ] {
+                let(socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let mut reader=std::io::BufReader::new(socket);let r=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(r.method,method);assert_eq!(r.target,path);
+                if method=="POST" {let Value::Object(p)=json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap() else {panic!()};assert_eq!(p["body"],Value::String(expected.clone()));}
+                write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        assert_eq!(fs::deliver_remediation(&config,&binding,request.head(),&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+        records.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{provenance_verified}','false'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+        assert_eq!(fs::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())),Err(Error::Conflict));
+        records.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{provenance_verified}','true'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+        assert_eq!(fs::deliver_remediation(&config,&binding,request.head(),&wrong_target,|_|Ok(())),Err(Error::Conflict));
+        assert_eq!(fc::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())),Err(Error::Conflict));
+        for _ in 0..2 {assert_eq!(fs::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())),Err(Error::OutcomeUnknown));}
+        assert!(fs::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap());
+        assert!(fs::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap());
+        for _ in 0..2 {assert_eq!(fc::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())),Err(Error::OutcomeUnknown));}
+        let finished=fc::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap();assert!(finished.advanced);assert_eq!(finished.snapshot.revision,state.revision+1);
+        server.join().unwrap();
+        assert!(!fc::deliver_remediation(&config,&binding,request.head(),&target,|_|Ok(())).unwrap().advanced);
+        assert_eq!(records.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,before);
+        finished
+    };
     let timeout=std::env::var_os("FORGEJO_REMEDIATION_TIMEOUT").is_some();
     if timeout || std::env::var_os("FORGEJO_REMEDIATION_CANCEL").is_some() {
         if timeout {
@@ -23397,6 +23445,7 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if timeout {Status::Failed} else {Status::Cancelled}));assert_eq!(cancelled.snapshot.revision,3);
         assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("cancelled".into())]]);
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+        assert_eq!(finalize(if timeout {"failed"} else {"cancelled"}).snapshot.state.phase(),&Phase::AwaitRetry);
         return;
     }
     let retry_timer=std::env::var_os("FORGEJO_REMEDIATION_RETRY_TIMER").is_some();
@@ -23416,12 +23465,12 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert!(matches!(observed.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if failed {Status::Failed} else {Status::Completed}));
     assert!(!observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
     assert_eq!(c.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,before);
+    let finalized=finalize(terminal);
+    assert_eq!(finalized.snapshot.state.phase(),if failed {&Phase::AwaitRetry} else {&Phase::Done});
     if retry_timer {
         use codetether_api::postgres::forgejo_workflow_timer::expire_remediation_retry;
         assert!(!expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
-        // Simulate the finalizer's confirmed delivery event to isolate the timer.
-        let finalized=journal::advance_remediation(&config,&binding,request.head(),Some(journal::Delivery{id:"finalized",expected_revision:2,event:&Event::Finalized}),|_|Ok(())).unwrap();
-        assert_eq!(finalized.state.phase(),&Phase::AwaitRetry);
+        assert_eq!(finalized.snapshot.state.phase(),&Phase::AwaitRetry);
         assert!(!expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
         c.query("UPDATE forgejo_workflow_events SET received_at=clock_timestamp()-interval '8 days' WHERE tenant_id='tenant' AND repository='owner/repo' AND delivery_key=$1 AND revision=3",&[Some(request.head())]).unwrap();
         let mut calls=0;

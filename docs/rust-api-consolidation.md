@@ -4763,3 +4763,31 @@ test also confirms that timeout leaves leased/running work awaiting cancellation
 and only cancels it once unclaimed. Existing issue stage-timeout and queued-cancel/
 retry-expiry regression modes passed after consolidating the timer implementation.
 Strict Clippy passed for all targets.
+
+### Remediation finalization through shared delivery receipts
+
+Remediation now uses the existing terminal-status and completion-comment
+publishers and receipt tables. The new source projection validates the
+confirmed creation destination, active task/run binding, saved author/session
+claims, workflow attempt and terminal run state. It rejects altered provenance
+or active competing runs and preserves task results and session metadata.
+
+Status intent is committed before its first write. An uncertain write is
+reconciled by reading the same remote task rather than repeating the PATCH.
+The completion comment is similarly persisted before POST and reconciled by
+its existing workflow marker and exact body. Only a confirmed status and
+comment permit the Finalized event. Successful remediation then becomes Done;
+failed, cancelled and timed-out attempts enter the existing retry window.
+The runtime wrapper rechecks the pinned service identity and safely returns
+an already-advanced workflow without re-publishing.
+
+Scheduler integration and HTTP routing remain unfinished. The remediation
+retry-timer integration fixture now uses actual finalization delivery rather
+than manually inserting the finalization event.
+
+Validation: PostgreSQL integration modes passed for completed, failed with retry
+expiry, cancelled and timed-out remediation, plus existing issue finalization.
+They exercise lost status/comment responses, read-only reconciliation without
+repeated writes, exact completion text, destination mismatch, altered provenance,
+unchanged worker records and confirmed workflow transitions. Strict Clippy
+passed for all targets.

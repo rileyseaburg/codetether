@@ -7,7 +7,7 @@ use super::{
     forgejo_issue_inbox::Binding,
     forgejo_issue_plans::Target,
     forgejo_prepare_observation::Observed,
-    forgejo_workflow_journal::{self as journal, Delivery},
+    forgejo_workflow_journal::Delivery,
     usage::Config,
 };
 use crate::forgejo::{
@@ -22,11 +22,35 @@ pub fn deliver(
     b: &Binding<'_>,
     key: &str,
     target: &Target<'_>,
+    authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    deliver_source(config, b, key, target, false, authorize)
+}
+pub fn deliver_remediation(
+    config: &Config,
+    b: &Binding<'_>,
+    head: &str,
+    target: &super::forgejo_remediation_creation::Target<'_>,
+    authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    let destination = Target {
+        address: target.address,
+        token: target.token,
+        clone_url: "",
+    };
+    deliver_source(config, b, head, &destination, true, authorize)
+}
+fn deliver_source(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    remediation: bool,
     mut authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
 ) -> Result<Observed, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+    let snapshot = status::advance_source(&mut c, b, key, remediation, None, &mut authorize)?;
     if !matches!(snapshot.state.phase(), Phase::Finalize { .. }) {
         command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
         return Ok(Observed {
@@ -34,7 +58,8 @@ pub fn deliver(
             advanced: false,
         });
     }
-    let (projection, _) = status::checked(&mut c, b, key, target, &mut authorize)?;
+    let (projection, _) =
+        status::checked_source(&mut c, b, key, target, remediation, &mut authorize)?;
     let args = [
         Some(b.tenant),
         Some(b.repository),
@@ -54,8 +79,17 @@ pub fn deliver(
     {
         return Err(Error::Conflict);
     }
-    let plan=one(&mut c,"SELECT plan FROM forgejo_issue_plans WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&args[..3])?.ok_or(Error::Conflict)?;
-    let plan = Plan::from_object(&plan).map_err(|_| Error::Conflict)?;
+    let issue_number = if remediation {
+        let fields=one(&mut c,"SELECT request FROM forgejo_remediation_inbox WHERE tenant_id=$1 AND repository=$2 AND head_sha=$3",&args[..3])?.ok_or(Error::Conflict)?;
+        crate::forgejo::remediation::Request::parse(fields)
+            .map_err(|_| Error::Conflict)?
+            .pull_request()
+    } else {
+        let plan=one(&mut c,"SELECT plan FROM forgejo_issue_plans WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&args[..3])?.ok_or(Error::Conflict)?;
+        Plan::from_object(&plan)
+            .map_err(|_| Error::Conflict)?
+            .number
+    };
     let existing = one(
         &mut c,
         "SELECT to_jsonb(t) FROM forgejo_finalization_comments t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND attempt=$4::bigint FOR UPDATE",
@@ -63,7 +97,7 @@ pub fn deliver(
     )?;
     let fresh = existing.is_none();
     let comment = if let Some(row) = existing {
-        if row.get("issue_number") != Some(&plan.number.into()) {
+        if row.get("issue_number") != Some(&issue_number.into()) {
             return Err(Error::Conflict);
         }
         WorkflowComment::from_recorded(
@@ -75,19 +109,20 @@ pub fn deliver(
     } else {
         let comment =
             WorkflowComment::new(projection.remote, &snapshot.state).map_err(|_| Error::Invalid)?;
-        c.query("INSERT INTO forgejo_finalization_comments(tenant_id,repository,delivery_key,attempt,issue_number,body) VALUES($1,$2,$3,$4::bigint,$5::bigint,$6)",&[args[0],args[1],args[2],args[3],Some(&plan.number.to_string()),Some(comment.body())]).map_err(|_|Error::Unavailable)?;
+        c.query("INSERT INTO forgejo_finalization_comments(tenant_id,repository,delivery_key,attempt,issue_number,body) VALUES($1,$2,$3,$4::bigint,$5::bigint,$6)",&[args[0],args[1],args[2],args[3],Some(&issue_number.to_string()),Some(comment.body())]).map_err(|_|Error::Unavailable)?;
         comment
     };
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let (current, workspace) = status::checked(&mut c, b, key, target, &mut authorize)?;
+    let (current, workspace) =
+        status::checked_source(&mut c, b, key, target, remediation, &mut authorize)?;
     if current != projection {
         return Err(Error::Conflict);
     }
-    let snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+    let snapshot = status::advance_source(&mut c, b, key, remediation, None, &mut authorize)?;
     let row=one(&mut c,"SELECT to_jsonb(t) FROM forgejo_finalization_comments t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND attempt=$4::bigint FOR UPDATE",&args)?.ok_or(Error::Conflict)?;
     if text(&row, "body")? != Some(comment.body())
-        || row.get("issue_number") != Some(&plan.number.into())
+        || row.get("issue_number") != Some(&issue_number.into())
     {
         return Err(Error::Conflict);
     }
@@ -106,10 +141,10 @@ pub fn deliver(
         })
     };
     let result = client
-        .find_workflow_comment(plan.number, &comment, &mut check)
+        .find_workflow_comment(issue_number, &comment, &mut check)
         .and_then(|found| match found {
             Some(id) => Ok(id),
-            None if fresh => client.create_workflow_comment(plan.number, &comment, &mut check),
+            None if fresh => client.create_workflow_comment(issue_number, &comment, &mut check),
             None => Err(publisher::Error::OutcomeUnknown),
         });
     if let Some(error) = denied {
@@ -125,10 +160,11 @@ pub fn deliver(
     }
     authorize(&workspace)?;
     c.query("UPDATE forgejo_finalization_comments SET comment_id=$5::bigint,confirmed_at=NOW() WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND attempt=$4::bigint",&[args[0],args[1],args[2],args[3],Some(&id.to_string())]).map_err(|_|Error::OutcomeUnknown)?;
-    let snapshot = journal::advance_on(
+    let snapshot = status::advance_source(
         &mut c,
         b,
         key,
+        remediation,
         Some(Delivery {
             id: &format!("finalized:{}", projection.attempt),
             expected_revision: snapshot.revision,

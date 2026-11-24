@@ -138,11 +138,63 @@ pub fn deliver(
     b: &Binding<'_>,
     key: &str,
     target: &Target<'_>,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<bool, Error> {
+    deliver_source(config, b, key, target, false, authorize)
+}
+pub fn deliver_remediation(
+    config: &Config,
+    b: &Binding<'_>,
+    head: &str,
+    target: &super::forgejo_remediation_creation::Target<'_>,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<bool, Error> {
+    let destination = Target {
+        address: target.address,
+        token: target.token,
+        clone_url: "",
+    };
+    deliver_source(config, b, head, &destination, true, authorize)
+}
+pub(super) fn checked_source(
+    c: &mut Session,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    remediation: bool,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<(Projection, Object), Error> {
+    if remediation {
+        super::forgejo_remediation_finalization::checked(c, b, key, target.address, authorize)
+    } else {
+        checked(c, b, key, target, authorize)
+    }
+}
+pub(super) fn advance_source(
+    c: &mut Session,
+    b: &Binding<'_>,
+    key: &str,
+    remediation: bool,
+    delivery: Option<journal::Delivery<'_>>,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<journal::Snapshot, Error> {
+    if remediation {
+        journal::advance_remediation_on(c, b, key, delivery, authorize)
+    } else {
+        journal::advance_on(c, b, key, delivery, authorize)
+    }
+}
+fn deliver_source(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    remediation: bool,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<bool, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let (projection, _) = checked(&mut c, b, key, target, &mut authorize)?;
+    let (projection, _) = checked_source(&mut c, b, key, target, remediation, &mut authorize)?;
     let gateway = target.address.to_string();
     let args = [
         Some(b.tenant),
@@ -176,7 +228,7 @@ pub fn deliver(
     }
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let (current, workspace) = checked(&mut c, b, key, target, &mut authorize)?;
+    let (current, workspace) = checked_source(&mut c, b, key, target, remediation, &mut authorize)?;
     if current != projection {
         return Err(Error::Conflict);
     }
