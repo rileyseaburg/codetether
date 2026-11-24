@@ -16,6 +16,24 @@ use codetether_api::{
 #[test]
 #[ignore = "requires Docker and local postgres:16-alpine image"]
 fn transient_release_requeues_atomically_with_session_and_budget() {
+    exercise_retry_sequence(
+        "SSE stream error: error decoding response body",
+        "SSE stream error: error decoding response body",
+        "1",
+    );
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn transient_release_overload_then_permanent_error_stays_failed_with_budget_remaining() {
+    exercise_retry_sequence(
+        "Error: codex-retryable: Our servers are currently overloaded. Please try again later.",
+        "DeepSeek API error: Insufficient Balance",
+        "3",
+    );
+}
+
+fn exercise_retry_sequence(first_error: &str, final_error: &str, budget: &str) {
     let db = Database::start_transport(true);
     let config = usage::Config {
         endpoint: db.endpoint(),
@@ -59,9 +77,9 @@ fn transient_release_requeues_atomically_with_session_and_budget() {
         run,
         status: "failed",
         result: None,
-        error: Some("SSE stream error: error decoding response body"),
+        error: Some(first_error),
     };
-    let policy = Policy::from_setting(Some("1"));
+    let policy = Policy::from_setting(Some(budget));
     let publications = std::cell::Cell::new(0);
     let publish = |_: &AgentTask| {
         publications.set(publications.get() + 1);
@@ -113,6 +131,7 @@ fn transient_release_requeues_atomically_with_session_and_budget() {
     assert_ne!(next_run, run);
     let next = Completion {
         run: next_run,
+        error: Some(final_error),
         ..completion
     };
     let released =
@@ -120,4 +139,20 @@ fn transient_release_requeues_atomically_with_session_and_budget() {
     assert_eq!(released.receipt["requeued"], Value::Bool(false));
     assert_eq!(sql.query("SELECT status,metadata->>'transient_retry_attempts',metadata->>'resume_session_id' FROM tasks WHERE id='retry-task'", &[]).unwrap().rows,
         vec![vec![Some("failed".into()), Some("1".into()), Some("retry-session".into())]]);
+    assert_eq!(publications.get(), 2);
+    assert_eq!(
+        sql.query("SELECT error FROM tasks WHERE id='retry-task'", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some(final_error.into())]]
+    );
+    assert_eq!(
+        sql.query(
+            "SELECT status,lease_expires_at FROM task_runs WHERE id=$1",
+            &[Some(next_run)]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("failed".into()), None]]
+    );
 }
