@@ -1188,3 +1188,5 @@ pub mod forgejo_legacy_transfer;
 pub mod forgejo_legacy_group;
 
 pub mod forgejo_legacy_scheduler;
+
+pub mod forgejo_legacy_task;

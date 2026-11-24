@@ -23605,3 +23605,6 @@ mod forgejo_recovery_http_tests;
 
 #[path = "support/forgejo_legacy_transfer.rs"]
 mod forgejo_legacy_transfer_tests;
+
+#[path = "support/forgejo_legacy_task.rs"]
+mod forgejo_legacy_task_tests;

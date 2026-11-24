@@ -5387,3 +5387,27 @@ Validation: four native tests pass for frozen issue/PR/related-PR keys, remote
 identity mismatch, missing checkpoint evidence, fixed authenticated GET routing,
 and revocation before and after the request. Provider tests use a local HTTP
 fixture; they do not establish compatibility with a deployed Forgejo instance.
+
+### Authorize legacy task verification against fresh database snapshots
+
+`postgres::forgejo_legacy_task::verify` connects the native provider verifier to
+persisted receipts. Each read uses a read-only repeatable-read transaction,
+checks workspace authorization, validates the receipt's repository/base/digest,
+and rejects an existing ownership-transfer ledger entry. Provider callbacks
+repeat these checks and compare the entire receipt and workspace snapshots;
+concurrent changes produce a conflict rather than accepted stale evidence.
+Database transactions end before network I/O.
+
+The runtime method pins the original authenticated subject and uses the existing
+issue-workspace authorization path on every snapshot. It returns a bounded task
+observation plus the source receipt digest. This is verification evidence only:
+no receipt state, task, ledger entry, provider status, or execution ownership is
+changed. Atomic adoption and recovery of attempts without a checkpointed task ID
+remain outstanding before the Python drain can be deleted.
+
+Validation: the PostgreSQL integration test passes with a local provider fixture.
+It covers missing tenant scope, authorization refusal before and after provider
+I/O, exact-row mutation during the response, an unchanged successful snapshot,
+and zero created native receipts, transfer records or tasks. A concurrent writer
+completes while the provider request is in progress. This is local integration
+coverage; deployed Forgejo compatibility and ownership adoption remain unproven.
