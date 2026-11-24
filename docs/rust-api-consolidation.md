@@ -5344,3 +5344,20 @@ queues across two pages, an untouched queue transferred once, attempted queues
 reported without dispatch, and authorization rejection leaving native receipt
 counts unchanged. The same fixture verifies original queue ordering through the
 native consumer. This is local database coverage, not a deployed worker claim.
+
+### Remove the unused Python receipt writer
+
+Removed `forgejo_inbox.accept` and the entire Python `forgejo_delivery_claim`
+module after confirming there were no remaining production callers. New intake,
+identity normalization, immutable receipt storage and old-claim recovery now
+belong to Rust. The Python drain remains for attempted legacy workflows; its
+regression tests insert pre-cutover database fixtures directly rather than
+calling a retired API. Python webhook rejection tests now assert no storage or
+provider access, and the drain's database-unavailable check remains covered.
+
+Validation: 37 Python tests pass against a disposable PostgreSQL database where
+needed, including worker retries, cancellation, acknowledgement response loss,
+issue locking, execution ownership and Temporal handoff. Three native event
+parser tests and the native PostgreSQL immutable/deduplicated intake test pass.
+The touched Python files pass Ruff. No legacy receipts or database tables were
+deleted by this code removal.

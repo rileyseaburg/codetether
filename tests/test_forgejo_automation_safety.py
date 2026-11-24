@@ -1,5 +1,5 @@
 """Containment, single-writer admission, and no unsolicited status edits."""
-# ruff: noqa: PLC0415, PLR2004, E501, SLF001
+# ruff: noqa: PLR2004, E501
 
 import asyncio
 import json
@@ -47,12 +47,11 @@ async def test_readonly_chunks_do_not_take_writer_slots_but_builds_still_do(
         'agent_type': 'build',
         'forgejo_work_key': 'repair',
     }
-    async with single_writer(writer):
-        async with writer_db.acquire() as conn:
-            await conn.execute(
-                "INSERT INTO tasks(id,status,agent_type,metadata) VALUES('writer','running','build',$1::jsonb)",
-                json.dumps(writer),
-            )
+    async with single_writer(writer), writer_db.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO tasks(id,status,agent_type,metadata) VALUES('writer','running','build',$1::jsonb)",
+            json.dumps(writer),
+        )
     with pytest.raises(HTTPException):
         async with single_writer({**writer, 'forgejo_work_key': 'another'}):
             pytest.fail('parallel writer admitted')
@@ -82,15 +81,6 @@ async def test_paused_writer_is_rejected_before_database(monkeypatch):
         ):
             pytest.fail('paused writer admitted')
     assert error.value.status_code == 409
-    from a2a_server.forgejo_inbox import accept
-
-    with pytest.raises(HTTPException) as receipt:
-        await accept(
-            'issues',
-            {'repo': 'owner/repo', 'number': 5873},
-            'https://forge.example/api/v1',
-        )
-    assert receipt.value.status_code == 409
     get_pool.assert_not_awaited()
 
 

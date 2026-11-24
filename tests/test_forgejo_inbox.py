@@ -1,4 +1,4 @@
-"""Real PostgreSQL intake/locking tests with explicitly mocked provider effects.
+"""Real PostgreSQL legacy-drain/locking tests with explicitly mocked provider effects.
 
 Run with FORGEJO_INBOX_TEST_DSN pointing only at a disposable test database.
 Each test owns a distinct schema, retained for inspecting failed evidence.
@@ -6,6 +6,7 @@ Each test owns a distinct schema, retained for inspecting failed evidence.
 # ruff: noqa: PLR2004, PLC0415, E501, SLF001
 
 import asyncio
+import hashlib
 import json
 import os
 import uuid
@@ -77,6 +78,32 @@ def provider(monkeypatch):
     return prepare, dispatch, ack
 
 
+async def seed_receipt(event, context, base):
+    """Represent data persisted before cutover, without invoking retired intake."""
+    from a2a_server.github_app.mention import is_fix_request
+
+    suffix = (
+        f'comment:{context["comment_id"]}'
+        if context['comment_id']
+        else 'issues:body'
+    )
+    key = f'{context["repo"]}#{context["number"]}:{suffix}'
+    identity = hashlib.sha256(f'{base}:{key}'.encode()).hexdigest()
+    persisted = {**context, 'actionable': is_fix_request(context['body'])}
+    db = await inbox.pool()
+    async with db.acquire() as conn:
+        await inbox.ensure_schema(conn)
+        await conn.execute(
+            'INSERT INTO forgejo_webhook_inbox '
+            '(delivery_id,event,context,api_base) VALUES ($1,$2,$3::jsonb,$4)',
+            identity,
+            event,
+            json.dumps(persisted),
+            base,
+        )
+    return {'delivery_id': identity}
+
+
 async def stored(db, identity):
     async with db.acquire() as conn:
         return await conn.fetchrow(
@@ -93,37 +120,6 @@ async def due_now(db, identity):
         )
 
 
-async def test_concurrent_receipts_commit_one_immutable_payload(db):
-    receipts = await asyncio.gather(
-        *(inbox.accept('issues', CONTEXT, BASE) for _ in range(16))
-    )
-    identity = receipts[0]['delivery_id']
-    assert {r['delivery_id'] for r in receipts} == {identity}
-    duplicate = await inbox.accept(
-        'issue', {**CONTEXT, 'body': 'changed'}, BASE
-    )
-    assert duplicate['delivery_id'] == identity
-    row = await stored(db, identity)
-    assert inbox.decode(row['context'])['body'] == CONTEXT['body']
-    assert row['state'] == 'pending'
-
-
-async def test_independent_comment_is_not_silenced_by_old_claim(db):
-    async with db.acquire() as conn:
-        from a2a_server.forgejo_delivery_claim import ensure_table
-
-        await ensure_table(conn)
-        await conn.execute(
-            "INSERT INTO forgejo_webhook_deliveries (delivery_key,repo,issue_number,event) VALUES ('owner/repo#5863:issues:body','owner/repo',5863,'issues')"
-        )
-    body = await inbox.accept('issues', CONTEXT, BASE)
-    comment = await inbox.accept(
-        'issue_comment', {**CONTEXT, 'comment_id': 17}, BASE
-    )
-    assert body['delivery_id'] != comment['delivery_id']
-    assert body['state'] == comment['state'] == 'pending'
-
-
 async def test_failure_retries_without_any_new_webhook_and_reuses_plan(
     db, provider
 ):
@@ -132,7 +128,7 @@ async def test_failure_retries_without_any_new_webhook_and_reuses_plan(
         RuntimeError('vault unavailable'),
         {'accepted': True},
     ]
-    identity = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     await pump.reconcile()
     row = await stored(db, identity)
     assert row['state'] == 'pending'
@@ -152,7 +148,7 @@ async def test_ack_failure_keeps_handoff_checkpoint_and_never_redispatches(
 ):
     _, dispatch, ack = provider
     ack.side_effect = [None, RuntimeError('lost response'), None]
-    identity = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     await pump.process(identity)
     assert (await stored(db, identity))['state'] == 'dispatched'
     await due_now(db, identity)
@@ -164,9 +160,9 @@ async def test_ack_failure_keeps_handoff_checkpoint_and_never_redispatches(
 async def test_concurrent_workers_serialize_distinct_comments_for_same_issue(
     db,
 ):
-    first = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    first = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     second = (
-        await inbox.accept('issue_comment', {**CONTEXT, 'comment_id': 2}, BASE)
+        await seed_receipt('issue_comment', {**CONTEXT, 'comment_id': 2}, BASE)
     )['delivery_id']
     async with inbox.locked_delivery(first) as owner:
         assert owner is not None
@@ -179,7 +175,7 @@ async def test_concurrent_workers_serialize_distinct_comments_for_same_issue(
 async def test_prior_native_workflow_blocks_next_mention_until_terminal(
     db, provider, monkeypatch
 ):
-    identity = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     await pump.process(identity)
     async with db.acquire() as conn:
         await conn.execute(
@@ -187,7 +183,7 @@ async def test_prior_native_workflow_blocks_next_mention_until_terminal(
             identity,
         )
     second = (
-        await inbox.accept('issue_comment', {**CONTEXT, 'comment_id': 2}, BASE)
+        await seed_receipt('issue_comment', {**CONTEXT, 'comment_id': 2}, BASE)
     )['delivery_id']
     native = AsyncMock(return_value={'status': 'accepted'})
     monkeypatch.setattr('a2a_server.forgejo_agent_client.get_task', native)
@@ -202,7 +198,7 @@ async def test_prior_native_workflow_blocks_next_mention_until_terminal(
 
 
 async def test_connection_death_releases_lock_without_releasing_receipt(db):
-    identity = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     # A killed PostgreSQL backend models process/socket death, not graceful
     # exception cleanup: no release_delivery or advisory unlock is executed.
     conn = await db.acquire()
@@ -222,7 +218,7 @@ async def test_connection_death_releases_lock_without_releasing_receipt(db):
 
 async def test_cancelled_dispatch_stays_retryable(db, provider):
     provider[1].side_effect = asyncio.CancelledError()
-    identity = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     with pytest.raises(asyncio.CancelledError):
         await pump.process(identity)
     row = await stored(db, identity)
@@ -270,7 +266,7 @@ async def test_temporal_replay_does_not_restart_terminal_workflow(monkeypatch):
         client, 'get_temporal_client', AsyncMock(return_value=temporal)
     )
     result = await client.start_forgejo_workflow(
-        SimpleNamespace(forgejo_task_id=42)
+        SimpleNamespace(forgejo_task_id=42, operation='fix')
     )
     assert result == 'forgejo-agent-task-42'
     assert (
@@ -286,36 +282,25 @@ async def test_reported_still_not_working_is_an_actionable_retry():
     assert not is_fix_request('still not working')
 
 
-async def test_intake_fails_closed_when_database_unavailable(monkeypatch):
+async def test_legacy_drain_fails_closed_when_database_unavailable(monkeypatch):
     from fastapi import HTTPException
 
     monkeypatch.setattr(database, 'get_pool', AsyncMock(return_value=None))
     with pytest.raises(HTTPException) as failure:
-        await inbox.accept('issues', CONTEXT, BASE)
+        await inbox.pool()
     assert failure.value.status_code == 503
-
-
-async def test_raw_webhook_secrets_do_not_enter_receipt(db):
-    secret = 'sensitive-sentinel-not-for-inbox'
-    ctx = {
-        **CONTEXT,
-        'headers': {'Authorization': secret},
-        'repo_data': {'token': secret},
-    }
-    identity = (await inbox.accept('issues', ctx, BASE))['delivery_id']
-    assert secret not in str((await stored(db, identity))['context'])
 
 
 async def test_native_retry_cannot_resume_over_successor_receipt(db):
     from fastapi import HTTPException
 
-    first = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    first = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     await effects.bind_native(first, 42)
     async with inbox.execution_ownership(
         'owner/repo', 5863, 42, BASE, attempt=2
     ):
         pass
-    await inbox.accept('issue_comment', {**CONTEXT, 'comment_id': 20}, BASE)
+    await seed_receipt('issue_comment', {**CONTEXT, 'comment_id': 20}, BASE)
     with pytest.raises(HTTPException) as refused:
         async with inbox.execution_ownership(
             'owner/repo', 5863, 42, BASE, attempt=2
@@ -331,9 +316,9 @@ async def test_native_retry_cannot_resume_over_successor_receipt(db):
 
 
 async def test_nonactionable_comment_does_not_supersede_native_retry(db):
-    first = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    first = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     await effects.bind_native(first, 42)
-    await inbox.accept(
+    await seed_receipt(
         'issue_comment',
         {**CONTEXT, 'comment_id': 21, 'body': '@codetether hello'},
         BASE,
@@ -371,7 +356,7 @@ async def test_temporal_legacy_lookup_and_activity_fence_use_real_postgres(
     )
 
     monkeypatch.setenv('FORGEJO_API_URL', BASE)
-    identity = (await inbox.accept('issues', CONTEXT, BASE))['delivery_id']
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
     await effects.bind_native(identity, 42)
     workflow = ForgejoAgentWorkflowInput(
         forgejo_task_id=42,

@@ -1,25 +1,18 @@
-"""Durable Forgejo intake before any Vault, repository or worker side effect.
-
-PostgreSQL is the intake source of truth; Temporal still owns coding stages
-after handoff. Receipt is fail-closed and does not depend on webhook redelivery.
-"""
+"""Legacy persisted inbox drain helpers; new receipts are owned by Rust."""
 # Lazy database configuration; keep SQL statements readable.
 # ruff: noqa: PLC0415, E501
 
 from __future__ import annotations
 
-import hashlib
 import json
 
 from contextlib import asynccontextmanager
 
 from fastapi import HTTPException
 
-from a2a_server.forgejo_delivery_claim import delivery_key
 from a2a_server.forgejo_execution_ownership import (
     execution_ownership as execution_ownership,  # noqa: PLC0414 (public re-export)
 )
-from a2a_server.github_app.mention import is_fix_request
 
 
 async def pool():
@@ -72,69 +65,6 @@ async def _create_schema(conn) -> None:
 def decode(value):
     """Support asyncpg's default JSON codec and configured JSON codecs."""
     return json.loads(value) if isinstance(value, str) else value
-
-
-async def accept(event, context, base):
-    """Commit one immutable receipt, then return its durable identity."""
-    from a2a_server.forgejo_automation_policy import pr_is_paused
-
-    if pr_is_paused(
-        str(context.get('repo') or ''), int(context.get('number') or 0)
-    ):
-        raise HTTPException(
-            409, 'Forgejo automation is paused for this request'
-        )
-    event = 'issues' if event == 'issue' else event
-    key = delivery_key(event, context)
-    if not key:
-        raise HTTPException(422, 'Forgejo delivery identity missing')
-    identity = hashlib.sha256(f'{base.rstrip("/")}:{key}'.encode()).hexdigest()
-    # Do not persist the raw webhook, environment, credentials or API headers.
-    kept = {
-        name: context.get(name)
-        for name in (
-            'repo',
-            'number',
-            'is_pr',
-            'body',
-            'comment_id',
-            'html_url',
-            'actor_login',
-        )
-    }
-    kept['repo_data'] = {
-        name: (context.get('repo_data') or {}).get(name)
-        for name in ('full_name', 'clone_url', 'html_url')
-    }
-    kept['actionable'] = is_fix_request(str(kept.get('body') or ''))
-    db = await pool()
-    async with db.acquire() as conn:
-        await ensure_schema(conn)
-        await conn.execute(
-            """
-            INSERT INTO forgejo_webhook_inbox
-                (delivery_id, event, context, api_base)
-            VALUES ($1, $2, $3::jsonb, $4)
-            ON CONFLICT (delivery_id) DO NOTHING
-        """,
-            identity,
-            event,
-            json.dumps(kept),
-            base.rstrip('/'),
-        )
-        row = await conn.fetchrow(
-            """
-            SELECT state, result FROM forgejo_webhook_inbox
-            WHERE delivery_id = $1
-        """,
-            identity,
-        )
-    return {
-        'accepted': True,
-        'delivery_id': identity,
-        'state': row['state'],
-        'result': decode(row['result']),
-    }
 
 
 @asynccontextmanager

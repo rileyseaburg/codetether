@@ -5,19 +5,19 @@ import hmac
 import json
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from a2a_server import forgejo_inbox
 from a2a_server import forgejo_webhooks as fw
 
 
 @pytest.mark.asyncio
-async def test_legacy_pr_sync_directs_delivery_to_rust(
-    app, monkeypatch
-):
+async def test_legacy_pr_sync_directs_delivery_to_rust(app, monkeypatch):
     monkeypatch.setenv('FORGEJO_SINGLE_REVIEW_REPOS', 'owner/repo')
     payload = {
         'action': 'synchronized',
@@ -198,18 +198,22 @@ async def test_legacy_status_directs_delivery_to_rust(app):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('event', ['issues', 'issue', 'issue_comment', 'pull_request_comment', 'ping'])
-@pytest.mark.parametrize('body', ['@codetether handle this issue', '@codetether hello'])
-async def test_retired_intake_never_enqueues_or_calls_provider(app, monkeypatch, event, body):
-    from unittest.mock import AsyncMock
-    from a2a_server import forgejo_inbox
-
-    accept = AsyncMock(side_effect=AssertionError('legacy receipt created'))
+@pytest.mark.parametrize(
+    'event',
+    ['issues', 'issue', 'issue_comment', 'pull_request_comment', 'ping'],
+)
+@pytest.mark.parametrize(
+    'body', ['@codetether handle this issue', '@codetether hello']
+)
+async def test_retired_intake_never_enqueues_or_calls_provider(
+    app, monkeypatch, event, body
+):
+    storage = AsyncMock(side_effect=AssertionError('legacy storage called'))
     provider = AsyncMock(side_effect=AssertionError('legacy provider called'))
-    monkeypatch.setattr(forgejo_inbox, 'accept', accept)
+    monkeypatch.setattr(forgejo_inbox, 'pool', storage)
     monkeypatch.setattr(fw, 'forgejo_json', provider)
     response = await _post(app, _payload(body), event=event)
     assert response.status_code == 410
     assert 'Rust API' in response.json()['detail']
-    accept.assert_not_awaited()
+    storage.assert_not_awaited()
     provider.assert_not_awaited()

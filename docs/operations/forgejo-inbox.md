@@ -91,3 +91,7 @@ Receipt order and source snapshots are preserved. Attempted, mixed, or oversized
 queues are retained and reported as requiring reconciliation; they are not reset.
 The Python legacy drain remains necessary for those queues. Disabling this
 setting stops discovery but does not undo committed transfers.
+
+The retired Python receipt-writing function and delivery-claim module have been
+removed. Recovery tools must use the native API/CLI above; the remaining Python
+inbox module only supports draining already-persisted legacy work.
