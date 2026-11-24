@@ -22501,7 +22501,9 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{review_attempt}','1') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
         assert!(!owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
         let blocked=std::env::var_os("FORGEJO_OWNER_BLOCKED").is_some();
-        let verdict=if blocked {"BLOCKED"} else {"APPROVED"};
+        let changes=std::env::var_os("FORGEJO_OWNER_CHANGES").is_some();
+        let needs_recovery=blocked || changes;
+        let verdict=if blocked {"BLOCKED"} else if changes {"CHANGES_REQUESTED"} else {"APPROVED"};
         let status=if blocked {"failed"} else {"completed"};
         c.query("UPDATE tasks SET status=$2,result=$3,metadata=metadata||jsonb_build_object('review_verdict',$4::text,'review_published',true) WHERE id=$1",&[Some(&owner.task_id),Some(status),Some(&format!("{verdict}\n\nEvidence")),Some(verdict)]).unwrap();
         assert!(matches!(owner_result::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
@@ -22521,18 +22523,41 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         c.query("UPDATE tasks SET result=$2 WHERE id=$1",&[Some(&owner.task_id),Some(&format!("{verdict}\n\nEvidence"))]).unwrap();
         let report=tick_owner().unwrap();assert!(report.deferred.is_empty(),"{:?}",report.deferred);assert_eq!(report.advanced,1);
         let published=owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();assert!(!published.advanced);assert_eq!(published.snapshot.revision,8);
-        if blocked {assert_eq!(published.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Fix));}
+        if needs_recovery {assert_eq!(published.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Fix));}
         else {assert!(matches!(published.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));}
         assert!(!owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
-        if blocked {
+        if needs_recovery {
             use codetether_api::postgres::{forgejo_recovery_context as recovery,forgejo_review_snapshot::Scope};
             c.batch("BEGIN").unwrap();
             let state=recovery::load(&mut c,&Scope{tenant:binding.tenant,owner:&owner.task_id,repository:binding.repository,number:selected.number,head:&selected.head_sha},|_|Ok(())).unwrap();
             let recovery::State::Ready{source,..}=state else{panic!("native writer must be discoverable for recovery")};
             assert_eq!(source.get("id"),Some(&codetether_api::json::Value::String(code.task.clone())));
             c.batch("ROLLBACK").unwrap();
+            use codetether_api::postgres::forgejo_workflow_recovery_attach as recovery_attach;
+            let waiting=tick_owner().unwrap();assert_eq!(waiting.advanced,0);assert!(waiting.deferred.is_empty());
+            c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,agent_type,model,status,metadata) VALUES('workflow-recovery',$1,$2,'Repair','Repair','build','provider:model','pending',jsonb_build_object('source','forgejo-webhook','workflow_stage','review_recovery','repo',$3::text,'review_owner_id',$4::text,'recovery_review_attempt',1,'recovery_native_request',42,'pr_number',7,'issue_number',9,'pr_head_sha',$5::text,'branch_name',$6::text))",&[Some(binding.tenant),Some(binding.workspace),Some(binding.repository),Some(&owner.task_id),Some(&selected.head_sha),Some(&selected.branch)]).unwrap();
+            c.query("INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('workflow-recovery-run','workflow-recovery',$1,'queued')",&[Some(binding.tenant)]).unwrap();
+            c.query("INSERT INTO forgejo_review_admissions(tenant_id,work_key,parent_task_id,task_id,run_id,request) SELECT tenant_id,$1,$2,id,'workflow-recovery-run',jsonb_build_object('workspace',workspace_id,'prompt',prompt,'title',title,'model',model,'metadata',metadata,'native_task',42,'issue',9,'repository',$3::text,'head',$4::text) FROM tasks WHERE id='workflow-recovery'",&[Some(&format!("forgejo-review-recovery:{}:1",owner.task_id)),Some(&owner.task_id),Some(binding.repository),Some(&selected.head_sha)]).unwrap();
+            let before=c.query("SELECT id,metadata::text,status FROM tasks ORDER BY id",&[]).unwrap().rows;
+            c.query("UPDATE tasks SET workspace_id='foreign-workspace' WHERE id='workflow-recovery'",&[]).unwrap();
+            assert!(matches!(recovery_attach::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+            c.query("UPDATE tasks SET workspace_id=$1 WHERE id='workflow-recovery'",&[Some(binding.workspace)]).unwrap();
+            c.query("UPDATE task_runs SET tenant_id='issue-b' WHERE id='workflow-recovery-run'",&[]).unwrap();
+            assert!(matches!(recovery_attach::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+            c.query("UPDATE task_runs SET tenant_id=$1 WHERE id='workflow-recovery-run'",&[Some(binding.tenant)]).unwrap();
+            c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{recovery_native_request}','99') WHERE id='workflow-recovery'",&[]).unwrap();
+            assert!(matches!(recovery_attach::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+            c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{recovery_native_request}','42') WHERE id='workflow-recovery'",&[]).unwrap();
+            let mut checks=0;
+            assert!(matches!(recovery_attach::attach(&config,&binding,&key,&target,|_|Ok(()),|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+            assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("8".into())]]);
+            let admitted=tick_owner().unwrap();assert_eq!(admitted.advanced,1);assert!(admitted.deferred.is_empty(),"{:?}",admitted.deferred);
+            let replay=recovery_attach::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();
+            assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,9);assert_eq!(replay.snapshot.state.active_task(),"workflow-recovery");
+            assert_eq!(replay.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Wait(codetether_api::forgejo::workflow::Stage::Fix));
+            assert_eq!(c.query("SELECT id,metadata::text,status FROM tasks ORDER BY id",&[]).unwrap().rows,before);
         }
-        if !blocked {
+        if !needs_recovery {
             use codetether_api::postgres::forgejo_finalization_status as final_status;
             assert_eq!(final_status::deliver(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
             c.query("UPDATE forgejo_workflow_owner_reviews SET owner_workspace_id='wrong'",&[]).unwrap();

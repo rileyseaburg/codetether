@@ -4353,3 +4353,25 @@ rejection, and publication-flag/input-head preservation. Its blocked-owner case
 also loaded the native source through the real recovery context reader. Strict
 Clippy passed after removing a redundant unit expression. Full workflow
 attachment to recovery and the subsequent review remain unfinished.
+
+### Attach native fix dispatch to shared-owner recovery
+
+When a shared owner requests changes or reports a blocker, the workflow
+scheduler now looks for that owner's already-admitted recovery task. It uses
+the saved owner attempt and admission key, validates the PR/head, native
+request, issue, task/run tenant, writer workspace, and saved admission payload,
+then appends the workflow's fix-dispatch event. It does not create another
+writer or mutate the shared recovery task. Missing admission leaves dispatch
+waiting for the independent recovery worker.
+
+Owner-workspace and workflow-workspace authorization remain independent.
+A later owner attempt does not change which admission this workflow selects.
+This connects fix dispatch; observing recovery outcomes, attaching the next
+review, and cancelling active recovery still require completion.
+
+Validation: PostgreSQL workflow cases passed for BLOCKED and CHANGES_REQUESTED
+owners in a separate review workspace. They cover waiting for admission,
+wrong writer workspace, wrong run tenant, mismatched native request, late
+authorization rollback, successful scheduler attachment and replay without
+changing task records. The direct-review fix-cycle regression also passed.
+Strict Clippy passed for all targets.

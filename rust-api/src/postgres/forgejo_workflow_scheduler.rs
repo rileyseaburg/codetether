@@ -158,6 +158,18 @@ pub fn tick_with_owners(
                     report.coded += u64::from(result.created);
                 }
                 Phase::Dispatch(Stage::Fix) => {
+                    if attached_owner(config, b, key, &current)? {
+                        let result = super::forgejo_workflow_recovery_attach::attach(
+                            config,
+                            b,
+                            key,
+                            target,
+                            &mut authorize,
+                            &mut authorize_owner,
+                        )?;
+                        report.advanced += u64::from(result.advanced);
+                        return Ok(());
+                    }
                     let admitted = super::forgejo_workflow_review_admission::admit_fix(
                         config,
                         b,

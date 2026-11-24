@@ -10688,3 +10688,10 @@ and URL) on their completed code/fix source task. This makes the writer visible
 to recovery and merge discovery without changing its pinned input head.
 Replaying target resolution restores a missing projection and preserves
 existing publication flags; conflicting PR identities are rejected.
+
+Shared-owner fix dispatch now attaches to the recovery task recorded by the
+independent recovery worker for that exact owner attempt. It waits if no task
+has been admitted and rejects a different native request, PR/head, tenant or
+writer workspace. Attachment adds a workflow event without modifying the
+recovery task. Recovery completion, subsequent review attachment and recovery
+cancellation are still pending integration into this workflow scheduler.

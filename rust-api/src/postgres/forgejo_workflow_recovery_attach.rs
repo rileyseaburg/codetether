@@ -1,0 +1,193 @@
+//! Attach fix dispatch to the independently admitted shared-owner recovery.
+use super::{
+    Transaction,
+    execution_claim::{Error, command, one, text},
+    forgejo_issue_inbox::Binding,
+    forgejo_issue_plans::Target,
+    forgejo_prepare_observation::Observed,
+    forgejo_workflow_journal::{self as journal, Delivery},
+    usage::Config,
+};
+use crate::{
+    forgejo::{
+        owner_identity::identities,
+        pull_request::PullRequest,
+        workflow::{Event, Phase, Stage, Verdict},
+    },
+    json::{Object, Value},
+};
+
+pub fn attach(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    mut authorize_owner: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    let mut snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+    let fresh = snapshot.state.phase() == &Phase::Dispatch(Stage::Fix);
+    if !fresh
+        && !matches!(
+            snapshot.state.phase(),
+            Phase::Wait(Stage::Fix)
+                | Phase::Cancel {
+                    stage: Stage::Fix,
+                    ..
+                }
+        )
+    {
+        return Err(Error::Conflict);
+    }
+    if !matches!(
+        snapshot.state.review_verdict(),
+        Some(Verdict::Blocked | Verdict::ChangesRequested)
+    ) {
+        return Err(Error::Conflict);
+    }
+    let link = one(&mut c, "SELECT to_jsonb(l) FROM forgejo_workflow_owner_reviews l WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4", &[Some(b.tenant),Some(b.repository),Some(key),Some(snapshot.state.parent_task())])?.ok_or(Error::Conflict)?;
+    let owner_id = text(&link, "owner_task_id")?.ok_or(Error::Conflict)?;
+    if owner_id != snapshot.state.review_task() {
+        return Err(Error::Conflict);
+    }
+    let attempt = match link.get("owner_attempt") {
+        Some(Value::Number(n)) => n
+            .as_str()
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0 && *n <= i64::MAX as u64)
+            .ok_or(Error::Conflict)?,
+        _ => return Err(Error::Conflict),
+    };
+    let workspace = one(
+        &mut c,
+        "SELECT to_jsonb(w) FROM workspaces w WHERE tenant_id=$1 AND id=$2 FOR SHARE",
+        &[Some(b.tenant), text(&link, "owner_workspace_id")?],
+    )?
+    .ok_or(Error::Forbidden)?;
+    authorize_owner(&workspace)?;
+    let saved = one(&mut c,"SELECT to_jsonb(t) FROM forgejo_workflow_review_targets t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4",&[Some(b.tenant),Some(b.repository),Some(key),Some(snapshot.state.parent_task())])?.ok_or(Error::Conflict)?;
+    if text(&saved, "gateway")? != Some(target.address.to_string().as_str()) {
+        return Err(Error::Conflict);
+    }
+    let pr = PullRequest::from_snapshot(object(&saved, "snapshot")?.clone())
+        .map_err(|_| Error::Conflict)?;
+    let (canonical, workflow) =
+        identities(b.repository, pr.number, &pr.head_sha).map_err(|_| Error::Conflict)?;
+    let owner = one(&mut c,"SELECT to_jsonb(t) FROM tasks t WHERE tenant_id=$1 AND id=$2 AND workspace_id=$3 FOR SHARE",&[Some(b.tenant),Some(owner_id),text(&link,"owner_workspace_id")?])?.ok_or(Error::Conflict)?;
+    let meta = object(&owner, "metadata")?;
+    if canonical != owner_id
+        || text(&owner, "agent_type")? != Some("review_aggregate")
+        || text(meta, "source")? != Some("forgejo-review-owner")
+        || meta.get("review_owner") != Some(&Value::Bool(true))
+        || text(meta, "repo")? != Some(b.repository)
+        || meta.get("pr_number") != Some(&pr.number.into())
+        || text(meta, "pr_head_sha")? != Some(&pr.head_sha)
+        || text(meta, "branch_name")? != Some(&pr.branch)
+        || text(meta, "review_workflow_id")? != Some(&workflow)
+    {
+        return Err(Error::Conflict);
+    }
+    let creation=one(&mut c,"SELECT to_jsonb(t) FROM forgejo_task_creation t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+    let plan=one(&mut c,"SELECT plan FROM forgejo_issue_plans WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+    let plan = crate::forgejo::issue_plan::Plan::from_object(&plan).map_err(|_| Error::Conflict)?;
+    if text(&creation, "gateway")? != Some(target.address.to_string().as_str())
+        || plan.repository != b.repository
+        || plan.clone_url != target.clone_url
+        || plan.work_branch != pr.branch
+        || super::forgejo_recovery_runtime::paused(b.repository, plan.number)
+        || super::forgejo_recovery_runtime::paused(b.repository, pr.number)
+    {
+        return Err(Error::Forbidden);
+    }
+    let work_key = format!("forgejo-review-recovery:{owner_id}:{attempt}");
+    let admission = one(
+        &mut c,
+        "SELECT to_jsonb(a) FROM forgejo_review_admissions a WHERE tenant_id=$1 AND work_key=$2 AND parent_task_id=$3 FOR SHARE",
+        &[Some(b.tenant), Some(&work_key), Some(owner_id)],
+    )?;
+    let Some(admission) = admission else {
+        if !fresh {
+            return Err(Error::Conflict);
+        }
+        authorize_owner(&workspace)?;
+        journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+        command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+        return Ok(Observed {
+            snapshot,
+            advanced: false,
+        });
+    };
+    let task_id = text(&admission, "task_id")?.ok_or(Error::Conflict)?;
+    let task=one(&mut c,"SELECT to_jsonb(t) FROM tasks t JOIN task_runs r ON r.id=$3 AND r.task_id=t.id AND r.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 FOR SHARE OF t,r",&[Some(b.tenant),Some(task_id),text(&admission,"run_id")?])?.ok_or(Error::Conflict)?;
+    let request = object(&admission, "request")?;
+    let metadata = object(&task, "metadata")?;
+    if text(&task, "workspace_id")? != Some(b.workspace)
+        || text(&task, "agent_type")? != Some("build")
+        || text(metadata, "workflow_stage")? != Some("review_recovery")
+        || text(metadata, "source")? != Some("forgejo-webhook")
+        || text(metadata, "review_owner_id")? != Some(owner_id)
+        || metadata.get("recovery_review_attempt") != Some(&attempt.into())
+        || text(metadata, "repo")? != Some(b.repository)
+        || metadata.get("pr_number") != Some(&pr.number.into())
+        || text(metadata, "pr_head_sha")? != Some(&pr.head_sha)
+        || text(metadata, "branch_name")? != Some(&pr.branch)
+        || metadata.get("issue_number") != Some(&plan.number.into())
+        || metadata.get("recovery_native_request") != creation.get("remote_task_id")
+        || request.get("native_task") != creation.get("remote_task_id")
+        || request.get("issue") != Some(&plan.number.into())
+        || text(request, "repository")? != Some(b.repository)
+        || text(request, "head")? != Some(&pr.head_sha)
+    {
+        return Err(Error::Conflict);
+    }
+    for (saved, live) in [
+        ("workspace", "workspace_id"),
+        ("prompt", "prompt"),
+        ("title", "title"),
+        ("model", "model"),
+    ] {
+        if request.get(saved) != task.get(live) {
+            return Err(Error::Conflict);
+        }
+    }
+    if object(request, "metadata")?
+        .iter()
+        .any(|(k, v)| metadata.get(k) != Some(v))
+    {
+        return Err(Error::Conflict);
+    }
+    if fresh {
+        snapshot = journal::advance_on(
+            &mut c,
+            b,
+            key,
+            Some(Delivery {
+                id: &format!(
+                    "owner-fix:{}:{}",
+                    snapshot.state.attempt(),
+                    snapshot.state.fix_round()
+                ),
+                expected_revision: snapshot.revision,
+                event: &Event::Dispatched(task_id.into()),
+            }),
+            &mut authorize,
+        )?;
+    } else if snapshot.state.active_task() != task_id {
+        return Err(Error::Conflict);
+    }
+    authorize_owner(&workspace)?;
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(Observed {
+        snapshot,
+        advanced: fresh,
+    })
+}
+fn object<'a>(row: &'a Object, key: &str) -> Result<&'a Object, Error> {
+    match row.get(key) {
+        Some(Value::Object(o)) => Ok(o),
+        _ => Err(Error::Conflict),
+    }
+}

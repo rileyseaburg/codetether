@@ -1143,3 +1143,5 @@ pub mod forgejo_workflow_owner_attach;
 pub mod forgejo_workflow_owner_result;
 
 pub mod forgejo_workflow_owner_cancel;
+
+pub mod forgejo_workflow_recovery_attach;
