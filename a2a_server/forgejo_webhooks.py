@@ -1,4 +1,4 @@
-"""Native Forgejo webhook handling for @codetether issue and PR requests."""
+"""Retired public intake and helpers for draining legacy Forgejo workflows."""
 
 # Lazy service imports avoid the server/monitor import cycle; long SQL and worker
 # prompts remain readable as intact protocol strings.
@@ -42,14 +42,6 @@ forgejo_webhook_router = APIRouter(tags=['forgejo'], lifespan=_inbox_lifespan)
 
 def _setting(name: str, default: str = '') -> str:
     return os.environ.get(name, default).strip()
-
-
-def _event_name(request: Request) -> str:
-    return (
-        request.headers.get('X-Forgejo-Event')
-        or request.headers.get('X-Gitea-Event')
-        or ''
-    ).lower()
 
 
 def _signature(request: Request) -> str:
@@ -518,34 +510,10 @@ Preserve unrelated changes. Do not rebase or force-push over another writer. Do 
 
 @forgejo_webhook_router.post('/v1/webhooks/forgejo')
 async def handle_forgejo_webhook(request: Request) -> dict[str, Any]:
-    """Authenticate and process a Forgejo issue-comment delivery."""
+    """Retired public intake; persisted legacy receipts still drain separately."""
     body = await request.body()
     verify_forgejo_signature(_signature(request), body)
-    payload = await request.json()
-    event = _event_name(request)
-    if event == 'ping':
-        return {'ok': True}
-    if event == 'status':
-        raise HTTPException(
-            status_code=410,
-            detail='Status webhooks are handled by the Rust API at /v1/webhooks/forgejo',
-        )
-    if event in {
-        'pull_request',
-        'pull_request_sync',
-        'pull_request_review_request',
-    }:
-        raise HTTPException(
-            status_code=410,
-            detail='PR review webhooks are handled by the Rust API at /v1/webhooks/forgejo',
-        )
-    if _is_self_authored(payload, event):
-        return {'accepted': False, 'reason': 'self-authored-event'}
-    ctx = _context(event, payload)
-    if not ctx:
-        return {'accepted': False, 'reason': 'unsupported-or-no-mention'}
-    base = _api_base(payload)
-    from a2a_server.forgejo_inbox import accept
-
-    # No external side effects until the immutable receipt is committed.
-    return await accept(event, ctx, base)
+    raise HTTPException(
+        status_code=410,
+        detail='Forgejo webhooks are handled by the Rust API at /v1/webhooks/forgejo',
+    )

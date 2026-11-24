@@ -429,54 +429,6 @@ async def test_temporal_requires_configured_base_before_provider_mutations(
     call.assert_not_awaited()
 
 
-async def test_signed_http_request_commits_before_disconnected_worker_runs(
-    db, provider, monkeypatch
-):
-    import hashlib
-    import hmac
-
-    from fastapi import FastAPI
-    from httpx import ASGITransport, AsyncClient
-
-    from a2a_server import forgejo_webhooks as hooks
-
-    monkeypatch.setenv('FORGEJO_WEBHOOK_SECRET', 'local-test-secret')
-    monkeypatch.setenv('FORGEJO_API_URL', BASE)
-    app = FastAPI()
-    app.include_router(hooks.forgejo_webhook_router)
-    raw = json.dumps(
-        {
-            'action': 'opened',
-            'issue': {
-                'number': 5863,
-                'body': CONTEXT['body'],
-                'user': {'login': 'owner'},
-            },
-            'repository': {'full_name': CONTEXT['repo']},
-        }
-    ).encode()
-    headers = {
-        'X-Forgejo-Event': 'issues',
-        'X-Forgejo-Signature': hmac.new(
-            b'local-test-secret', raw, hashlib.sha256
-        ).hexdigest(),
-    }
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url='http://test'
-    ) as client:
-        response = await client.post(
-            '/v1/webhooks/forgejo', content=raw, headers=headers
-        )
-    assert response.status_code == 200
-    identity = response.json()['delivery_id']
-    assert (await stored(db, identity))['state'] == 'pending'
-    provider[1].assert_not_awaited()
-    # A later, independently invoked worker uses only the committed receipt.
-    await pump.reconcile()
-    assert (await stored(db, identity))['state'] == 'acknowledged'
-    provider[1].assert_awaited_once()
-
-
 async def test_temporal_legacy_lookup_and_activity_fence_use_real_postgres(
     db, monkeypatch
 ):

@@ -5,14 +5,12 @@ import hmac
 import json
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from a2a_server import forgejo_inbox
 from a2a_server import forgejo_webhooks as fw
 
 
@@ -97,51 +95,6 @@ async def _post(app, payload, signature=None, event='issue_comment'):
 async def test_rejects_invalid_signature(app):
     response = await _post(app, _payload(), 'wrong')
     assert response.status_code == 401
-
-
-@pytest.mark.asyncio
-async def test_ignores_bot_authored_comment(app):
-    response = await _post(app, _payload(sender='codetether'))
-    assert response.json() == {
-        'accepted': False,
-        'reason': 'self-authored-event',
-    }
-
-
-@pytest.mark.asyncio
-async def test_non_fix_mention_is_durable_before_guidance(app, monkeypatch):
-    async def accept(event, ctx, base):
-        assert ctx['body'] == '@codetether hello'
-        return {'accepted': True, 'state': 'pending'}
-
-    async def comment(*args):
-        raise AssertionError('external effects must follow durable intake')
-
-    monkeypatch.setattr(forgejo_inbox, 'accept', accept)
-    monkeypatch.setattr(fw, '_comment', comment)
-    response = await _post(app, _payload('@codetether hello'))
-    assert response.json() == {'accepted': True, 'state': 'pending'}
-
-
-@pytest.mark.asyncio
-async def test_actionable_issue_is_acknowledged_only_after_receipt(
-    app, monkeypatch
-):
-    async def accept(event, ctx, base):
-        assert ctx['repo'] == 'owner/repo'
-        assert ctx['number'] == 12
-        assert not ctx['is_pr']
-        assert base == 'https://forge.example/api/v1'
-        return {'accepted': True, 'delivery_id': 'receipt-1'}
-
-    async def comment(*args):
-        raise AssertionError('external effects must follow durable intake')
-
-    monkeypatch.setattr(forgejo_inbox, 'accept', accept)
-    monkeypatch.setattr(fw, '_comment', comment)
-    response = await _post(app, _payload())
-    assert response.status_code == 200
-    assert response.json() == {'accepted': True, 'delivery_id': 'receipt-1'}
 
 
 def test_opened_issue_body_is_normalized_as_actionable_context():
@@ -248,34 +201,6 @@ async def test_issue_dispatch_isolates_workspace_by_work_branch(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_pr_comment_is_normalized_as_pr(app, monkeypatch):
-    payload = _payload('@codetether fix the tests')
-    payload['issue']['pull_request'] = {'merged': False}
-
-    async def dispatch(event, ctx, base):
-        assert ctx['is_pr']
-        return {'accepted': True}
-
-    async def comment(*args):
-        return None
-
-    monkeypatch.setattr(forgejo_inbox, 'accept', dispatch)
-    monkeypatch.setattr(fw, '_comment', comment)
-    assert (await _post(app, payload)).json() == {'accepted': True}
-
-
-@pytest.mark.asyncio
-async def test_edited_existing_mention_does_not_retrigger(app):
-    payload = _payload(action='edited')
-    payload['changes'] = {'body': {'from': '@codetether handle this issue'}}
-    response = await _post(app, payload)
-    assert response.json() == {
-        'accepted': False,
-        'reason': 'unsupported-or-no-mention',
-    }
-
-
-@pytest.mark.asyncio
 async def test_legacy_status_directs_delivery_to_rust(app):
     payload = {'state': 'failure', 'repository': {'full_name': 'owner/repo'}}
     response = await _post(app, payload, event='status')
@@ -283,3 +208,21 @@ async def test_legacy_status_directs_delivery_to_rust(app):
     assert 'Rust API' in response.json()['detail']
     rejected = await _post(app, payload, signature='bad', event='status')
     assert rejected.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('event', ['issues', 'issue', 'issue_comment', 'pull_request_comment', 'ping'])
+@pytest.mark.parametrize('body', ['@codetether handle this issue', '@codetether hello'])
+async def test_retired_intake_never_enqueues_or_calls_provider(app, monkeypatch, event, body):
+    from unittest.mock import AsyncMock
+    from a2a_server import forgejo_inbox
+
+    accept = AsyncMock(side_effect=AssertionError('legacy receipt created'))
+    provider = AsyncMock(side_effect=AssertionError('legacy provider called'))
+    monkeypatch.setattr(forgejo_inbox, 'accept', accept)
+    monkeypatch.setattr(fw, 'forgejo_json', provider)
+    response = await _post(app, _payload(body), event=event)
+    assert response.status_code == 410
+    assert 'Rust API' in response.json()['detail']
+    accept.assert_not_awaited()
+    provider.assert_not_awaited()

@@ -5120,3 +5120,32 @@ be validated during full application cutover.
 
 The ten native status parser/resolver tests, nineteen remaining legacy Forgejo
 webhook/automation tests, and strict all-target Rust Clippy checks also passed.
+
+### All public Forgejo webhook intake now belongs to Rust
+
+The remaining Python `/v1/webhooks/forgejo` endpoint now verifies the signature
+and returns 410 for every event, directing delivery to the Rust API. It does
+not parse task intent, acknowledge new work, insert a legacy receipt or call
+Forgejo. Configure repository and instance hooks to use the native API's URL;
+its endpoint path remains `/v1/webhooks/forgejo`. Issue, issue-comment, PR-comment,
+review and failed-status intake use the native repository enrollment and durable
+queues. This also applies to ping deliveries sent to the retired endpoint.
+
+The unused Python fail-open claim/release implementation and its tests have
+been removed. `scripts/verify_duplicate_delivery.sh` replaces the Python probe:
+it runs the Rust PostgreSQL integration fixture against its own disposable
+container, proving concurrent duplicate arbitration, independent comments,
+immutable intent/routing and rejection on authorization loss. Docker and a
+local `postgres:16-alpine` image are required. It does not use the application's
+`DATABASE_URL` or prune application delivery history.
+
+Legacy receipt draining and explicit legacy recovery are still Python and are
+not removed in this step. Their persisted data, identity/schema helpers and
+Temporal callers remain intact until that recovery path is migrated. The
+native receipt table remains separate, so retired intake cannot accidentally
+start a second legacy execution for a newly accepted native delivery.
+
+Validation: the replacement duplicate-delivery probe passed with real native
+PostgreSQL intake. All 33 focused legacy webhook, identity-key and automation
+tests passed, including ten retired-intake cases that assert no receipt or
+provider call. The shell probe passed `bash -n`.
