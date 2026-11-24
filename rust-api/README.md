@@ -10426,3 +10426,17 @@ HTTP request and result commit. Unknown outcomes leave the original intent
 pending; accepted receipts replay locally only after fresh authority checks.
 This stores a remote task ID, not proof of execution. Native workflow admission
 and queue-consumer wiring remain incomplete.
+
+`forgejo::issue_plan::Client` resolves issue requirements and checkout inputs via
+read-only requests to a configured Forgejo frontend. It validates the repository
+identity and clone URL against an operator-supplied HTTPS repository, checks
+issue identity/state, and retains the full bounded title/body. For issue work it
+reuses `codetether/issue-N` when present, otherwise resolves the default branch.
+Both paths pin a validated commit SHA. For PR work it validates the head/base
+repository, refuses forks or closed/merged PRs, and pins the head and base branch.
+Every read has authorization checks before and after it.
+
+Persist this plan before remote task creation, then recheck the pinned head at
+execution time. The planner does not mutate branches or start work. Related-PR
+selection across different issues remains a separate migration step; this
+planner only reuses the triggering issue's own branch.

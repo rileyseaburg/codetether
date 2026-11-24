@@ -3351,3 +3351,23 @@ response retried identical bytes; changed prompt and cross-receipt key reuse
 were rejected; authorization denial prevented dispatch; accepted replay avoided
 network I/O; and workspace reassignment revoked access. All bundled migrations
 and strict Clippy across all targets passed. No live remote task was created.
+
+## Resolve native Forgejo issue checkout plans
+
+Added a read-only planner for the issue handoff. Repository, issue, branch and
+PR snapshots come from an explicit local Forgejo frontend; the configured HTTPS
+clone URL must match the repository response. Issue work reuses its existing
+work branch or resolves the default branch and pins the commit. PR work requires
+matching head/base repositories and an open, unmerged PR, then records the head
+SHA and branches. Identity/branch/SHA checks fail closed and authorization runs
+before and after each read. Requirements are retained as bounded text.
+
+Plan persistence and the queue consumer remain to be connected. Cross-issue
+related-PR selection has not been migrated by this step. No branch mutation or
+workflow execution is performed by the planner.
+
+Validation passed: four local HTTP integration tests covering existing/new
+issue branches, pinned commits, PR head/base handling, fork rejection, mismatched
+repository/issue/branch identities, invalid commit IDs, closed issues and denied
+access. Strict Clippy passed across all Rust targets. No live Forgejo request
+or mutation was performed.

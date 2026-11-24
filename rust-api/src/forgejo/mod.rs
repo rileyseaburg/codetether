@@ -46,3 +46,5 @@ pub mod control;
 pub mod issue_event;
 
 pub mod task_creation;
+
+pub mod issue_plan;
