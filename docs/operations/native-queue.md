@@ -20,6 +20,15 @@ Run listings and detail now include `model_ref`, `target_agent_name`,
 describe persisted routing; they do not grant worker execution authority.
 The MCP listing continues to omit notification email addresses.
 
+Worker pending-task discovery and extended claims order eligible work by
+descending priority, then newest task creation time. Set
+`CODETETHER_TASK_CLAIM_ORDER=oldest` on the Rust API to use oldest-first within
+each priority instead. The setting ignores surrounding whitespace and case;
+unset, empty, or unrecognized values retain newest-first. Task IDs break ties
+deterministically. Null priorities and timestamps sort last. This affects queue
+selection, not run-history display, and does not bypass eligibility or claim
+authorization checks.
+
 The native runtime regression suite exercises authenticated queue listing and
 detail, routing projections, cross-user/tenant exclusions, invalid parameters,
 and queue statistics, alongside claim, lease and completion behavior:

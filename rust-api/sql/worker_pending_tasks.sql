@@ -33,5 +33,8 @@ WHERE ($4::text IS NULL OR t.id=$4) AND t.tenant_id=$2 AND t.status IN ('pending
                           AND other.status IN ('queued','running') AND other.id<>r.id)
            AND (r.lease_owner IS NULL OR r.lease_expires_at <= $3::timestamptz)
            AND (r.started_at IS NULL OR r.started_at+make_interval(secs=>COALESCE(r.task_timeout_seconds,600)) > $3::timestamptz)))
-ORDER BY t.priority DESC, t.created_at, t.id
+ORDER BY t.priority DESC NULLS LAST,
+    CASE WHEN $5::boolean THEN t.created_at END ASC NULLS LAST,
+    CASE WHEN NOT $5::boolean THEN t.created_at END DESC NULLS LAST,
+    t.id
 LIMIT 101

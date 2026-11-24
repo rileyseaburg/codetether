@@ -5750,3 +5750,23 @@ check confirms the remaining database module does not reference any removed
 helper or alias. Full application cutover is still incomplete.
 The native PostgreSQL conversation/runtime integration test also passes
 (171.23 seconds), including tenant ownership checks and failure recovery.
+
+### Native configurable task claim order
+
+Closed the queue-order parity gap before deleting the remaining unused Python
+task-listing implementation. Native pending discovery and extended claims now
+honor CODETETHER_TASK_CLAIM_ORDER: newest task first by default, or oldest first
+for a case-insensitive, whitespace-trimmed oldest value. Priority takes
+precedence; task IDs break equal timestamp ties. Null values sort last. The
+configuration is passed as a boolean SQL parameter, never interpolated.
+
+Removed db_list_tasks, its task_claim_order helper/constants and their Python
+tests. No remaining Python callers used the listing. Native history listing
+is unaffected; native admission and claim authorization remain unchanged.
+Operational configuration is documented in docs/operations/native-queue.md.
+
+Validation: native setting parsing and a real PostgreSQL regression for
+both query paths pass, covering priority precedence, both recency directions
+and stable ties. All 56 focused legacy Python tests and strict native Clippy
+pass. The remaining task get/upsert helpers still support legacy producers.
+The full native runtime-over-TCP integration test also passes (198.52 seconds).

@@ -16,5 +16,8 @@ WHERE (r.tenant_id=$2 OR r.tenant_id IS NULL)
     AND COALESCE(NULLIF(r.required_capabilities,'null'::jsonb),NULLIF(t.metadata->'required_capabilities','null'::jsonb),'[]'::jsonb) <@ $4::jsonb
     AND (COALESCE(r.model_ref,t.metadata->>'model_ref',t.model,'')=''
         OR $5::jsonb ? COALESCE(r.model_ref,t.metadata->>'model_ref',t.model))
-ORDER BY t.priority DESC NULLS LAST,r.created_at,r.id
+ORDER BY t.priority DESC NULLS LAST,
+    CASE WHEN $6::boolean THEN t.created_at END ASC NULLS LAST,
+    CASE WHEN NOT $6::boolean THEN t.created_at END DESC NULLS LAST,
+    t.id, r.id
 LIMIT 128

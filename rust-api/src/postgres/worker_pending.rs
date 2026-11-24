@@ -55,6 +55,7 @@ fn read_named(
             Some(&worker.tenant),
             Some(&now.isoformat()),
             task,
+            Some(crate::queue_order::parameter()),
         ],
     )?;
     let mut more = candidates.len() > 100;

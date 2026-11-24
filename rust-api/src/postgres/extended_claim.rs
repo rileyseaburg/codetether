@@ -168,6 +168,7 @@ fn next(
             Some(&now.isoformat()),
             Some(&caps),
             Some(&models),
+            Some(crate::queue_order::parameter()),
         ],
     )?;
     command(&mut c, "ROLLBACK", Transaction::Idle)?;

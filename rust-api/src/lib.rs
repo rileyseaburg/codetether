@@ -92,3 +92,5 @@ pub mod builtin_agents;
 pub mod agent_memory;
 
 pub mod health_probe;
+
+mod queue_order;

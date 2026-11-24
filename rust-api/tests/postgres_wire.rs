@@ -23644,3 +23644,41 @@ mod transient_retry_tests;
 
 #[path = "support/task_status_audit.rs"]
 mod task_status_audit_tests;
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn queue_order_applies_priority_then_configured_recency_to_both_discovery_paths() {
+    let db = Database::start();
+    let mut connection = db.connect();
+    connection.batch(codetether_api::migrations::BASE_SCHEMA).unwrap();
+    for migration in codetether_api::migrations::bundled() {
+        connection.batch(&migration.sql).unwrap();
+    }
+    connection.batch("INSERT INTO tenants(id,realm_name) VALUES ('order-tenant','order-tenant');
+        INSERT INTO workers(worker_id,name,tenant_id,status,capabilities) VALUES ('order-worker','Order','order-tenant','active','[]');
+        INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('order-space','Order','/order','order-tenant','order-worker');
+        INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,priority,created_at) VALUES
+        ('high','High','P','order-tenant','order-space','pending',100,'2020-01-01'),
+        ('old','Old','P','order-tenant','order-space','pending',1,'2021-01-01'),
+        ('new','New','P','order-tenant','order-space','pending',1,'2022-01-01'),
+        ('tie','Tie','P','order-tenant','order-space','pending',1,'2022-01-01'),
+        ('low','Low','P','order-tenant','order-space','pending',0,'2023-01-01');
+        INSERT INTO task_runs(id,task_id,tenant_id,status) SELECT id,id,tenant_id,'queued' FROM tasks;").unwrap();
+    for (oldest, expected) in [
+        ("false", vec!["high", "new", "tie", "old", "low"]),
+        ("true", vec!["high", "old", "new", "tie", "low"]),
+    ] {
+        for (sql, parameters, key) in [
+            (include_str!("../sql/worker_pending_tasks.sql"), vec![Some("order-worker"), Some("order-tenant"), Some("2026-01-01T00:00:00Z"), None, Some(oldest)], "id"),
+            (include_str!("../sql/extended_claim_candidates.sql"), vec![Some("order-worker"), Some("order-tenant"), Some("2026-01-01T00:00:00Z"), Some("[]"), Some("[]"), Some(oldest)], "task_id"),
+        ] {
+            let rows = connection.query(sql, &parameters).unwrap().rows;
+            let ids: Vec<String> = rows.iter().map(|row| {
+                let codetether_api::json::Value::Object(value) = codetether_api::json::parse(row[0].as_deref().unwrap()).unwrap() else { panic!("object") };
+                let codetether_api::json::Value::String(id) = &value[key] else { panic!("id") };
+                id.clone()
+            }).collect();
+            assert_eq!(ids, expected, "oldest={oldest}, projection={key}");
+        }
+    }
+}
