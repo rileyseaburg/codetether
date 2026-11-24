@@ -11,12 +11,14 @@ pub enum Error {
     Unavailable,
     Closed,
     Fork,
+    HeadAdvanced,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan {
     pub repository: String,
     pub number: u64,
     pub pull_request: u64,
+    pub related_issue: Option<u64>,
     pub title: String,
     pub description: String,
     pub clone_url: String,
@@ -126,11 +128,20 @@ impl Client {
             .map_err(|_| Error::Unavailable)
     }
     /// Read-only. Persist the resulting plan before any task-creation mutation.
-    /// Cross-issue related-PR discovery is separate; this reuses this issue's branch.
+    /// Related automation PRs are resolved before choosing a new issue branch.
     pub fn resolve(
         &self,
         id: u64,
         is_pr: bool,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Plan, Error> {
+        self.resolve_with_reuse(id, is_pr, true, authorize)
+    }
+    pub fn resolve_with_reuse(
+        &self,
+        id: u64,
+        is_pr: bool,
+        reuse_related: bool,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<Plan, Error> {
         if id == 0 || id > i64::MAX as u64 {
@@ -164,11 +175,50 @@ impl Client {
         {
             return Err(Error::Invalid);
         }
-        let (base_branch, checkout_branch, work_branch, head_sha) = if is_pr {
+        if !is_pr
+            && issue
+                .get("pull_request")
+                .is_some_and(|v| !matches!(v, Value::Null))
+        {
+            return Err(Error::Invalid);
+        }
+        let related = if !is_pr && reuse_related {
+            let client = super::related_pr::Client {
+                http: self.http.clone(),
+                root: format!("{}/pulls", self.root),
+            };
+            let mut denied = None;
+            let result = client.find(id, title, || {
+                authorize().map_err(|error| {
+                    denied = Some(error);
+                    super::related_pr::Error::Forbidden
+                })
+            });
+            if let Some(error) = denied {
+                return Err(error);
+            }
+            result.map_err(|error| match error {
+                super::related_pr::Error::Invalid => Error::Invalid,
+                super::related_pr::Error::Forbidden => Error::Forbidden,
+                _ => Error::Unavailable,
+            })?
+        } else {
+            None
+        };
+        let pr_number = if is_pr {
+            id
+        } else {
+            related.as_ref().map_or(0, |r| r.number)
+        };
+        let (base_branch, checkout_branch, work_branch, head_sha) = if pr_number > 0 {
             let pr = self
-                .fetch(&format!("{}/pulls/{id}", self.root), false, &mut authorize)?
+                .fetch(
+                    &format!("{}/pulls/{pr_number}", self.root),
+                    false,
+                    &mut authorize,
+                )?
                 .ok_or(Error::Unavailable)?;
-            number(&pr, id)?;
+            number(&pr, pr_number)?;
             opened(&pr)?;
             if pr.get("merged") != Some(&Value::Bool(false)) {
                 return Err(Error::Closed);
@@ -181,7 +231,18 @@ impl Client {
             if text(child(head, "repo")?, "full_name")? != self.repository {
                 return Err(Error::Fork);
             }
+            if related.is_some() && !super::related_pr::same_family(title, text(&pr, "title")?) {
+                return Err(Error::Invalid);
+            }
             let work = branch(text(head, "ref")?)?;
+            if related.as_ref().is_some_and(|candidate| {
+                candidate.branch != work
+                    || !candidate
+                        .head_sha
+                        .eq_ignore_ascii_case(text(head, "sha").unwrap_or(""))
+            }) {
+                return Err(Error::HeadAdvanced);
+            }
             (
                 branch(text(base, "ref")?)?,
                 work.clone(),
@@ -226,7 +287,8 @@ impl Client {
         Ok(Plan {
             repository: self.repository.clone(),
             number: id,
-            pull_request: if is_pr { id } else { 0 },
+            pull_request: pr_number,
+            related_issue: related.map(|r| r.issue),
             title: title.into(),
             description: description.into(),
             clone_url: self.clone_url.clone(),
@@ -255,6 +317,9 @@ impl Plan {
         }
         out.insert("number".into(), self.number.into());
         out.insert("pull_request".into(), self.pull_request.into());
+        if let Some(issue) = self.related_issue {
+            out.insert("related_issue".into(), issue.into());
+        }
         out
     }
     pub(crate) fn from_object(o: &Object) -> Result<Self, Error> {
@@ -267,8 +332,25 @@ impl Plan {
             .get("pull_request")
             .and_then(super::client::number)
             .ok_or(Error::Invalid)?;
-        if pull_request != 0 && pull_request != number {
+        let related_issue = match o.get("related_issue") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                super::client::number(value)
+                    .filter(|n| *n > 0 && *n <= i64::MAX as u64)
+                    .ok_or(Error::Invalid)?,
+            ),
+        };
+        if pull_request > i64::MAX as u64
+            || (related_issue.is_none() && pull_request != 0 && pull_request != number)
+            || (related_issue.is_some() && pull_request == 0)
+        {
             return Err(Error::Invalid);
+        }
+        if let Some(issue) = related_issue {
+            let expected = format!("codetether/issue-{issue}");
+            if text(o, "work_branch")? != expected || text(o, "checkout_branch")? != expected {
+                return Err(Error::Invalid);
+            }
         }
         let repository = text(o, "repository")?;
         let clone_url = text(o, "clone_url")?;
@@ -292,6 +374,7 @@ impl Plan {
             repository: repository.into(),
             number,
             pull_request,
+            related_issue,
             title: title.into(),
             description: description.into(),
             clone_url: clone_url.into(),

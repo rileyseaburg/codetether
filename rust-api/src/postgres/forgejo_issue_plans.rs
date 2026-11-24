@@ -78,7 +78,8 @@ pub fn resolve(
         let plan = Plan::from_object(value).map_err(|_| Error::Unavailable)?;
         if plan.repository != b.repository
             || plan.number != issue
-            || plan.pull_request != if is_pr { issue } else { 0 }
+            || (is_pr && (plan.pull_request != issue || plan.related_issue.is_some()))
+            || (!is_pr && plan.pull_request != 0 && plan.related_issue.is_none())
             || plan.clone_url != target.clone_url
         {
             return Err(Error::Conflict);
@@ -86,7 +87,15 @@ pub fn resolve(
         plan
     } else {
         let mut denied = None;
-        let result = client.resolve(issue, is_pr, || {
+        let reuse = !matches!(
+            std::env::var("FORGEJO_RELATED_PR_REUSE")
+                .unwrap_or_else(|_| "1".into())
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "0" | "false" | "no" | "off"
+        );
+        let result = client.resolve_with_reuse(issue, is_pr, reuse, || {
             check().map_err(|e| {
                 denied = Some(e);
                 issue_plan::Error::Forbidden
@@ -97,13 +106,18 @@ pub fn resolve(
         }
         let plan = result.map_err(|e| match e {
             issue_plan::Error::Forbidden | issue_plan::Error::Fork => Error::Forbidden,
-            issue_plan::Error::Closed => Error::Conflict,
+            issue_plan::Error::Closed | issue_plan::Error::HeadAdvanced => Error::Conflict,
             issue_plan::Error::Invalid => Error::Invalid,
             issue_plan::Error::Unavailable => Error::Unavailable,
         })?;
         c.query("INSERT INTO forgejo_issue_plans(tenant_id,repository,delivery_key,gateway,plan) VALUES($1,$2,$3,$4,$5::jsonb)",&[Some(b.tenant),Some(b.repository),Some(key),Some(&target.address.to_string()),Some(&json::encode(&Value::Object(plan.object())))]).map_err(|_|Error::Unavailable)?;
         plan
     };
+    if plan.pull_request > 0
+        && super::forgejo_recovery_runtime::paused(b.repository, plan.pull_request)
+    {
+        return Err(Error::Forbidden);
+    }
     check()?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(plan)

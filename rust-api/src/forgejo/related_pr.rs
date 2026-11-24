@@ -111,8 +111,8 @@ fn number(value: Option<&Value>) -> Result<u64, Error> {
         .ok_or(Error::Invalid)
 }
 pub struct Client {
-    http: LocalClient,
-    root: String,
+    pub(super) http: LocalClient,
+    pub(super) root: String,
 }
 impl Client {
     pub fn new(address: SocketAddr, repository: &str, token: &str) -> Result<Self, Error> {

@@ -8,12 +8,12 @@ pub fn build(plan: &Plan, request: &str) -> Result<String, Error> {
     if request.is_empty() || request.len() > 256 * 1024 || request.contains('\0') {
         return Err(Error::Invalid);
     }
-    let kind = if plan.pull_request == 0 {
+    let kind = if plan.pull_request == 0 || plan.related_issue.is_some() {
         "issue"
     } else {
         "pull request"
     };
-    let prompt = format!(
+    let mut prompt = format!(
         r#"Handle Forgejo {kind} #{number} in {repository}.
 
 Issue title:
@@ -40,6 +40,9 @@ Preserve unrelated changes. Do not rebase or force-push over another writer. Do 
         work = plan.work_branch,
         base = plan.base_branch
     );
+    if let Some(source) = plan.related_issue {
+        prompt.push_str(&format!("\n\nIssue #{} belongs to the same defect family as open PR #{} (`{}`, originally for issue #{source}). Do not create a new branch or pull request. Confirm whether PR #{} resolves the evidence in issue #{}, extend it only where needed, inspect failing commit statuses and Forgejo Actions logs, and push the fix to `{}`. Add `Refs #{}` to the commit message. Report the PR number, pushed SHA, and any failing or pending checks.",plan.number,plan.pull_request,plan.work_branch,plan.pull_request,plan.number,plan.work_branch,plan.number));
+    }
     if prompt.len() > 256 * 1024 {
         return Err(Error::Invalid);
     }
@@ -54,6 +57,7 @@ mod tests {
             repository: "owner/repo".into(),
             number: 9,
             pull_request: 0,
+            related_issue: None,
             title: "Unicode café".into(),
             description: "First requirement\nSecond requirement".into(),
             clone_url: "https://forgejo.example/owner/repo.git".into(),

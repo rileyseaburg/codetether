@@ -166,3 +166,66 @@ fn mismatched_snapshot_identity_and_non_commit_heads_are_rejected() {
         worker.join().unwrap();
     }
 }
+
+#[test]
+fn related_issue_adoption_keeps_source_and_target_separate_and_rechecks_head() {
+    let title = "renderer cache invalidation loses pending updates";
+    let issue = format!(
+        r#"{{"number":9,"state":"open","title":"{title}","body":"Source issue requirements"}}"#
+    );
+    let listing = format!(
+        r#"[{{"number":7,"title":"Fix #6: {title}","head":{{"ref":"codetether/issue-6","sha":"{}"}}}}]"#,
+        "a".repeat(40)
+    );
+    for changed in [false, true] {
+        let sha = if changed {
+            "b".repeat(40)
+        } else {
+            "a".repeat(40)
+        };
+        let pr = format!(
+            r#"{{"number":7,"state":"open","merged":false,"title":"Fix #6: {title}","head":{{"ref":"codetether/issue-6","sha":"{sha}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","repo":{{"full_name":"owner/repo"}}}}}}"#
+        );
+        let (client, worker) = server(vec![
+            response("", 200, REPO),
+            response("/issues/9", 200, &issue),
+            response("/pulls?state=open&limit=50&page=1", 200, &listing),
+            response("/pulls/7", 200, &pr),
+        ]);
+        let result = client.resolve(9, false, || Ok(()));
+        if changed {
+            assert_eq!(result, Err(Error::HeadAdvanced));
+        } else {
+            let plan = result.unwrap();
+            assert_eq!(plan.number, 9);
+            assert_eq!(plan.pull_request, 7);
+            assert_eq!(plan.related_issue, Some(6));
+            assert_eq!(plan.work_branch, "codetether/issue-6");
+            assert_eq!(plan.description, "Source issue requirements");
+            let prompt =
+                codetether_api::forgejo::issue_prompt::build(&plan, "@codetether fix this")
+                    .unwrap();
+            assert!(prompt.starts_with("Handle Forgejo issue #9"));
+            assert!(prompt.contains("open PR #7"));
+            assert!(prompt.contains("Refs #9"));
+        }
+        worker.join().unwrap();
+    }
+    let branch = format!(
+        r#"{{"name":"codetether/issue-9","commit":{{"id":"{}"}}}}"#,
+        "a".repeat(40)
+    );
+    let (client, worker) = server(vec![
+        response("", 200, REPO),
+        response("/issues/9", 200, &issue),
+        response("/branches/codetether%2Fissue-9", 200, &branch),
+    ]);
+    assert_eq!(
+        client
+            .resolve_with_reuse(9, false, false, || Ok(()))
+            .unwrap()
+            .related_issue,
+        None
+    );
+    worker.join().unwrap();
+}

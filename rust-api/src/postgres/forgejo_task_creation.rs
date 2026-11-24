@@ -74,7 +74,10 @@ fn current(
             return Err(Error::Conflict);
         }
     }
-    if super::forgejo_recovery_runtime::paused(b.repository, request.issue) {
+    if super::forgejo_recovery_runtime::paused(b.repository, request.issue)
+        || (request.pull_request > 0
+            && super::forgejo_recovery_runtime::paused(b.repository, request.pull_request))
+    {
         return Err(Error::Forbidden);
     }
     Ok(workspace)
@@ -136,7 +139,10 @@ pub fn deliver(
     }
     let mut denied = None;
     let result = client.create(request, || {
-        let check = if super::forgejo_recovery_runtime::paused(b.repository, request.issue) {
+        let check = if super::forgejo_recovery_runtime::paused(b.repository, request.issue)
+            || (request.pull_request > 0
+                && super::forgejo_recovery_runtime::paused(b.repository, request.pull_request))
+        {
             Err(Error::Forbidden)
         } else {
             authorize(&workspace)

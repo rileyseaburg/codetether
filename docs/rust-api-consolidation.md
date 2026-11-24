@@ -3433,3 +3433,25 @@ tests covering complete pagination, oldest automation PR selection, exact-issue
 precedence, generic titles, denied access, malformed states/heads, failed pages
 and the 20-page bound. Strict Clippy passed across all targets. No live Forgejo
 request or branch adoption was performed.
+
+## Connect related PRs to frozen plans and task creation
+
+Integrated related-PR lookup into issue planning. Candidate adoption now fetches
+the current PR and checks repository/fork ownership, open state, matching title,
+branch and the exact discovered head. Head changes stop planning. Saved plans
+separate the source issue from the selected PR and record the related issue;
+old plans without that optional field still load. Existing plan replay preserves
+the selection. The reuse-disable setting applies to new plans.
+
+Prompt generation retains source requirements and names the existing PR/branch,
+including the source issue commit reference. Creation validates the selected PR
+and pinned head from the plan, and pause checks cover both source and target.
+The background consumer and native workflow execution remain outstanding; no
+Python call site has been removed before its consumer replacement is ready.
+
+Validation passed: five planner HTTP tests including related adoption, changed
+head rejection and explicit reuse disablement; PostgreSQL integration following
+issue #9 through selection of PR #7/branch for issue #6, saved-plan reload,
+prompt generation and remote-task creation; the existing ordinary-issue
+creation/retry integration; and strict Clippy across all targets. Tests used
+local provider stubs and disposable PostgreSQL, with no live branch adoption.

@@ -10438,8 +10438,8 @@ Every read has authorization checks before and after it.
 
 Persist this plan before remote task creation, then recheck the pinned head at
 execution time. The planner does not mutate branches or start work. Related-PR
-selection across different issues remains a separate migration step; this
-planner only reuses the triggering issue's own branch.
+selection is now integrated: the selected PR is fetched again and its repository,
+family match, branch and head are validated before adoption.
 
 `postgres::forgejo_issue_plans::resolve` freezes the first authorized plan in
 `forgejo_issue_plans` (migration 150), under the admitted delivery's tenant and
@@ -10451,8 +10451,8 @@ requirements. A changed gateway or configured clone URL is a conflict.
 Native task creation now requires this saved plan and checks its issue, PR,
 commit and gateway against the creation request. Missing plans or changed heads
 cannot create remote work. Workspace reassignment revokes access to saved plans
-and accepted task receipts. Prompt construction, related-PR selection and the
-continuous issue consumer remain to be connected.
+and accepted task receipts. The continuous issue consumer and native workflow
+execution remain to be connected.
 
 `forgejo::issue_prompt::build` constructs worker instructions deterministically
 from the saved plan and admitted request text. It retains issue requirements,
@@ -10473,6 +10473,15 @@ an existing PR for the exact issue precedence. Generic titles cause no API read.
 Listing uses the configured Forgejo destination with authorization before and
 after every page. Failed, malformed or incomplete listing is an error; reaching
 the 20-page bound never returns a partial winner. The result is a candidate,
-not execution authority: a fresh PR snapshot still needs repository/fork, state
-and head validation before it can enter a persisted checkout plan. This lookup
-is not yet connected to automatic plan selection or task dispatch.
+not execution authority: the planner performs fresh repository/fork, state,
+family, branch and head validation before persisting a selected PR. A changed
+head is a conflict instead of an invitation to adopt newer work silently.
+
+Saved plans now distinguish the triggering `number` from the target
+`pull_request`; optional `related_issue` identifies the issue whose automation
+branch is being reused. Existing stored plans without that field remain valid.
+Related-work prompts preserve the triggering issue's requirements, explicitly
+reuse the selected PR/branch and request `Refs #<triggering issue>` in commits.
+Both the triggering issue and selected PR honor the automation pause setting.
+`FORGEJO_RELATED_PR_REUSE=0` (also `false`, `no`, `off`) disables discovery for new
+plans; already frozen plans are not silently rewritten by that setting.

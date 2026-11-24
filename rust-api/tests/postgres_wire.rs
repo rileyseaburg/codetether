@@ -22029,3 +22029,57 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|panic!()),Err(Error::Forbidden));
     assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|panic!()),Err(Error::Forbidden));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; related issue plan"]
+fn forgejo_related_plan_survives_storage_and_drives_creation() {
+    use codetether_api::{forgejo::issue_event,github::mention::Mentions,http::{Request,Header},postgres::{forgejo_issue_inbox::{self,Binding},usage}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('issue-a','issue-a'),('issue-b','issue-b'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('issue-workspace','issue-a','Issue','/issue'),('foreign-workspace','issue-b','Foreign','/foreign')").unwrap();
+    let event=|kind:&str,body:&str,signature:&str| {
+        issue_event::verify(&Request{method:"POST".into(),target:"/v1/webhooks/forgejo".into(),body:body.as_bytes().to_vec(),trailers:vec![],headers:vec![Header{name:"X-Forgejo-Event".into(),value:kind.as_bytes().to_vec()},Header{name:"X-Forgejo-Signature".into(),value:signature.as_bytes().to_vec()}]},b"secret",&Mentions::new("codetether",""),"codetether").unwrap().unwrap()
+    };
+    let first=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix this","user":{"login":"human"}}}"#,"5d2f456ea0a2189709d592c9529475d8a108212d92f46b375a5c31d302783c6f");
+    let _alias=event("pull_request_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix this","user":{"login":"human"}}}"#,"5d2f456ea0a2189709d592c9529475d8a108212d92f46b375a5c31d302783c6f");
+    let _changed=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix something else","user":{"login":"human"}}}"#,"09744ff7391ce58989857f5d0e64f59525263fbc5008ea6dcd41ad85b7434246");
+    let _next=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":18,"body":"@codetether fix this","user":{"login":"human"}}}"#,"ddc222013f882e88ed7552ccced8b9d679a4cc815af9fa9f28c2f1ea2acd2e93");
+    let binding=Binding{tenant:"issue-a",repository:"owner/repo",workspace:"issue-workspace",worker:"worker",model:"provider:model"};
+
+
+
+    use codetether_api::{forgejo::{task_creation::{Create,Operation},issue_prompt},postgres::{forgejo_issue_plans::{self as plans,Target},forgejo_task_creation as creation}};
+    forgejo_issue_inbox::accept(&config,&binding,&first,|_|Ok(())).unwrap();
+    let key=first.delivery_key();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move || {
+        for (path,body) in [
+            ("/api/v1/repos/owner/repo",r#"{"full_name":"owner/repo","clone_url":"https://forgejo.example/owner/repo.git","default_branch":"main"}"#),
+            ("/api/v1/repos/owner/repo/issues/9",r#"{"number":9,"state":"open","title":"renderer cache invalidation loses pending updates","body":"Source requirements"}"#),
+            ("/api/v1/repos/owner/repo/pulls?state=open&limit=50&page=1",r#"[{"number":7,"title":"Fix #6: renderer cache invalidation loses pending updates","head":{"ref":"codetether/issue-6","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]"#),
+            ("/api/v1/repos/owner/repo/pulls/7",r#"{"number":7,"state":"open","merged":false,"title":"Fix #6: renderer cache invalidation loses pending updates","head":{"ref":"codetether/issue-6","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo":{"full_name":"owner/repo"}},"base":{"ref":"main","repo":{"full_name":"owner/repo"}}}"#),
+        ] {
+            let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.target,path);
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+        let (socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
+        let request=codetether_api::http::read_request(&mut reader).unwrap();
+        let codetether_api::json::Value::Object(body)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+        assert_eq!(body["issue_index"],9_u64.into());assert_eq!(body["pull_request_index"],7_u64.into());
+        let codetether_api::json::Value::String(prompt)=&body["prompt"] else {panic!()};assert!(prompt.contains("Refs #9"));assert!(prompt.contains("open PR #7"));
+        let response=r#"{"id":42,"html_url":"https://forgejo.example/owner/repo/agent/tasks/42"}"#;
+        write!(reader.get_mut(),"HTTP/1.1 201 Created\r\nContent-Length: {}\r\n\r\n{response}",response.len()).unwrap();
+    });
+    let target=Target{address,clone_url:"https://forgejo.example/owner/repo.git",token:"synthetic"};
+    let plan=plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert_eq!(plan.number,9);assert_eq!(plan.pull_request,7);assert_eq!(plan.related_issue,Some(6));
+    assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap(),plan);
+    let prompt=issue_prompt::build(&plan,"@codetether fix this").unwrap();
+    let request=Create{operation:Operation::Fix,prompt:&prompt,idempotency_key:"related-plan",issue:plan.number,pull_request:plan.pull_request,head_sha:&plan.head_sha,actor:"human",comment:17};
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())).unwrap().id,42);
+    server.join().unwrap();
+    assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap(),plan);
+}
