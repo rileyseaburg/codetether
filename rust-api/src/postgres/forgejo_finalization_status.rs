@@ -2,7 +2,7 @@
 //! finish the workflow: its terminal explanation must also be delivered first.
 use super::{
     Session, Transaction,
-    execution_claim::{Error, command, one, text},
+    execution_claim::{Error, command, one, rows, text},
     forgejo_issue_inbox::Binding,
     forgejo_issue_plans::Target,
     forgejo_workflow_journal as journal,
@@ -70,6 +70,7 @@ pub(super) fn checked(
                 Some(snapshot.state.review_task()),
             ],
         )?;
+        let mut source_round = snapshot.state.fix_round();
         let validation_task = if let Some(link) = link {
             let owner_id = text(&link, "owner_task_id")?.ok_or(Error::Conflict)?;
             let owner_workspace = text(&link, "owner_workspace_id")?.ok_or(Error::Conflict)?;
@@ -96,6 +97,7 @@ pub(super) fn checked(
             }
             if task != owner_id {
                 check_recovery(c, b, key, &snapshot, &link, &pr, remote)?;
+                source_round = source_round.checked_sub(1).ok_or(Error::Conflict)?;
             }
             // The owner is shared and may have progressed to another review
             // attempt. Finalize this workflow from its recorded association and
@@ -104,25 +106,13 @@ pub(super) fn checked(
         } else {
             task
         };
-        let row = one(
+        check_lineage(
             c,
-            "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 FOR SHARE",
-            &[Some(validation_task)],
-        )?
-        .ok_or(Error::Conflict)?;
-        let Some(Value::Object(metadata)) = row.get("metadata") else {
-            return Err(Error::Conflict);
-        };
-        if text(&row, "tenant_id")? != Some(b.tenant)
-            || text(&row, "workspace_id")? != Some(b.workspace)
-            || text(metadata, "source")? != Some("forgejo-webhook")
-            || text(metadata, "repo")? != Some(b.repository)
-            || text(metadata, "native_workflow_receipt")? != Some(key)
-            || metadata.get("workflow_attempt") != Some(&u64::from(snapshot.state.attempt()).into())
-            || metadata.get("forgejo_agent_task_id") != Some(&remote.into())
-        {
-            return Err(Error::Forbidden);
-        }
+            b,
+            key,
+            (validation_task, snapshot.state.attempt(), source_round),
+            remote,
+        )?;
     }
     let workspace = one(
         c,
@@ -250,7 +240,30 @@ pub(super) fn check_recovery(
     pr: &crate::forgejo::pull_request::PullRequest,
     remote: u64,
 ) -> Result<(), Error> {
-    let task_id = snapshot.state.active_task();
+    check_recovery_at(
+        c,
+        b,
+        key,
+        (
+            snapshot.state.active_task(),
+            snapshot.state.attempt(),
+            snapshot.state.fix_round(),
+        ),
+        link,
+        pr,
+        remote,
+    )
+}
+fn check_recovery_at(
+    c: &mut Session,
+    b: &Binding<'_>,
+    key: &str,
+    position: (&str, u32, u8),
+    link: &Object,
+    pr: &crate::forgejo::pull_request::PullRequest,
+    remote: u64,
+) -> Result<(), Error> {
+    let (task_id, workflow_attempt, fix_round) = position;
     let owner = text(link, "owner_task_id")?.ok_or(Error::Conflict)?;
     let attempt = match link.get("owner_attempt") {
         Some(Value::Number(n)) => n
@@ -298,11 +311,7 @@ pub(super) fn check_recovery(
             return Err(Error::Conflict);
         }
     }
-    let event_id = format!(
-        "owner-fix:{}:{}",
-        snapshot.state.attempt(),
-        snapshot.state.fix_round()
-    );
+    let event_id = format!("owner-fix:{}:{}", workflow_attempt, fix_round);
     let dispatched=one(c,"SELECT jsonb_build_object('event',payload) FROM forgejo_workflow_events WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND event_id=$4",&[Some(b.tenant),Some(b.repository),Some(key),Some(&event_id)])?.ok_or(Error::Conflict)?;
     if dispatched.get("event")
         != Some(&crate::forgejo::workflow::Event::Dispatched(task_id.into()).to_value())
@@ -310,4 +319,70 @@ pub(super) fn check_recovery(
         return Err(Error::Conflict);
     }
     Ok(())
+}
+
+fn check_lineage(
+    c: &mut Session,
+    b: &Binding<'_>,
+    key: &str,
+    position: (&str, u32, u8),
+    remote: u64,
+) -> Result<(), Error> {
+    let (start, attempt, mut round) = position;
+    let mut candidate = start.to_owned();
+    loop {
+        let row = one(
+            c,
+            "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 FOR SHARE",
+            &[Some(&candidate), Some(b.tenant)],
+        )?
+        .ok_or(Error::Forbidden)?;
+        let Some(Value::Object(meta)) = row.get("metadata") else {
+            return Err(Error::Conflict);
+        };
+        if text(&row, "workspace_id")? != Some(b.workspace)
+            || text(meta, "source")? != Some("forgejo-webhook")
+            || text(meta, "repo")? != Some(b.repository)
+        {
+            return Err(Error::Forbidden);
+        }
+        if text(meta, "workflow_stage")? != Some("review_recovery") {
+            if text(meta, "native_workflow_receipt")? != Some(key)
+                || meta.get("workflow_attempt") != Some(&u64::from(attempt).into())
+                || meta.get("forgejo_agent_task_id") != Some(&remote.into())
+            {
+                return Err(Error::Forbidden);
+            }
+            return Ok(());
+        }
+        if round == 0 {
+            return Err(Error::Conflict);
+        }
+        let prior = match meta.get("recovery_review_attempt") {
+            Some(Value::Number(n)) => n.as_str(),
+            _ => return Err(Error::Conflict),
+        };
+        let links = rows(
+            c,
+            "SELECT to_jsonb(l) FROM forgejo_workflow_owner_reviews l WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND owner_task_id=$4 AND owner_attempt=$5::bigint LIMIT 2",
+            &[
+                Some(b.tenant),
+                Some(b.repository),
+                Some(key),
+                text(meta, "review_owner_id")?,
+                Some(prior),
+            ],
+        )?;
+        if links.len() != 1 {
+            return Err(Error::Conflict);
+        }
+        let link = &links[0];
+        let parent = text(link, "parent_task_id")?.ok_or(Error::Conflict)?;
+        let saved=one(c,"SELECT snapshot FROM forgejo_workflow_review_targets WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4",&[Some(b.tenant),Some(b.repository),Some(key),Some(parent)])?.ok_or(Error::Conflict)?;
+        let pr = crate::forgejo::pull_request::PullRequest::from_snapshot(saved)
+            .map_err(|_| Error::Conflict)?;
+        check_recovery_at(c, b, key, (&candidate, attempt, round), link, &pr, remote)?;
+        candidate = parent.to_owned();
+        round -= 1;
+    }
 }

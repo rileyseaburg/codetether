@@ -4472,3 +4472,19 @@ recovery run, changed remote heads and revoked authorization; verify atomic
 rollback, replay and the subsequent review wait. The direct-fix cycle regression
 also passed. Strict Clippy passed for all targets. These tests stop at the next
 review wait and do not prove finalization of the longer recovery chain.
+
+### Finalization after recovery and re-review
+
+Finalization now follows recovery parents back to the native workflow source.
+Each hop must match the owner association, PR snapshot, recovery admission,
+task/run binding and dispatch event for that fix round. The traversal is
+bounded by the workflow's fix-round count; missing, ambiguous or cyclic
+provenance cannot bypass source validation. Finalization still publishes the
+active reviewer task ID and does not rewrite shared task metadata.
+
+Validation: PostgreSQL scheduler workflows now reach Done after both new-head
+and validation-only recovery, re-review approval, terminal status publication
+and completion-comment delivery. A changed recovery/native-request binding is
+rejected, and finalization preserves all task records. Failed-recovery and
+no-recovery owner finalization regressions passed. Strict Clippy passed for all
+targets. Multiple recovery rounds still need explicit end-to-end validation.

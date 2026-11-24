@@ -10701,8 +10701,9 @@ advancing. Verified new-head/validation outcomes proceed to review dispatch;
 no-progress outcomes fail the fix stage. Successful recovery now attaches the
 next review from its durable outcome, with a fresh exact-head check. A
 validation-only result must wait for the next attempt of the same reviewer;
-a new-head result selects the reviewer for that head. Finalization and repeated
-recovery through the resulting longer parent chain remain incomplete.
+a new-head result selects the reviewer for that head. Finalization follows the
+recorded recovery chain back to the original workflow task. Repeated recovery
+cycles still need end-to-end validation.
 
 Terminal publication now supports attached recovery tasks as well. It validates
 the recorded attachment and original writer provenance, publishes the recovery

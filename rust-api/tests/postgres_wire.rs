@@ -22693,6 +22693,37 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
                 let replay=next_review::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().unwrap();assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,11);assert_eq!(replay.snapshot.state.active_task(),next_id);
                 assert_eq!(replay.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Wait(codetether_api::forgejo::workflow::Stage::Review));
                 let waiting=tick_owner().unwrap();assert_eq!(waiting.advanced,0);assert!(waiting.deferred.is_empty(),"{:?}",waiting.deferred);
+                let next_attempt=if validation {2} else {1};
+                c.query("UPDATE tasks SET status='completed',result=E'APPROVED\\n\\nRecovered',metadata=metadata||jsonb_build_object('review_attempt',$2::bigint,'review_verdict','APPROVED','review_published',true) WHERE id=$1",&[Some(&next_id),Some(&next_attempt.to_string())]).unwrap();
+                c.query("INSERT INTO forgejo_review_decisions(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,decision,state,review_gateway,review_state,review_id,status_target_url,status_state,status_id) SELECT tenant_id,id,$2::bigint,$3,7,metadata->>'pr_head_sha','{\"verdict\":\"APPROVED\",\"detail\":\"Recovered\"}','published',$4,'delivered',188,$5,'delivered',191 FROM tasks WHERE id=$1",&[Some(&next_id),Some(&next_attempt.to_string()),Some(binding.repository),Some(&address.to_string()),Some(&selected.url)]).unwrap();
+                for _ in 0..2 {let report=tick_owner().unwrap();assert_eq!(report.advanced,1);assert!(report.deferred.is_empty(),"{:?}",report.deferred);}
+                let finalizing=owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();
+                use codetether_api::postgres::forgejo_finalization_status as final_status;
+                c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{recovery_native_request}','99') WHERE id='workflow-recovery'",&[]).unwrap();
+                assert_eq!(final_status::deliver(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Conflict));
+                c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{recovery_native_request}','42') WHERE id='workflow-recovery'",&[]).unwrap();
+                let before=c.query("SELECT id,metadata::text,status FROM tasks ORDER BY id",&[]).unwrap().rows;
+                let expected_comment=codetether_api::forgejo::comments::WorkflowComment::new(42,&finalizing.snapshot.state).unwrap().body().to_owned();
+                let listener=std::net::TcpListener::bind(address).unwrap();
+                let server=std::thread::spawn(move || {
+                    let receipt=format!(r#"{{"id":42,"status":"completed","external_task_id":"{next_id}"}}"#);
+                    let comment=codetether_api::json::encode(&codetether_api::json::Value::Object(codetether_api::json::Object::from([("id".into(),77_u64.into()),("body".into(),codetether_api::json::Value::String(expected_comment))])));
+                    for(method,path,body) in [
+                        ("GET","/api/v1/repos/owner/repo/agent/tasks/42",r#"{"id":42,"status":"running","external_task_id":""}"#),
+                        ("PATCH","/api/v1/repos/owner/repo/agent/tasks/42",receipt.as_str()),
+                        ("GET","/api/v1/repos/owner/repo/issues/9/comments?page=1&limit=50","[]"),
+                        ("POST","/api/v1/repos/owner/repo/issues/9/comments",comment.as_str()),
+                    ] {
+                        let(socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                        let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,method);assert_eq!(request.target,path);
+                        let status=if method=="POST" {201} else {200};
+                        write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+                    }
+                });
+                let report=tick_owner().unwrap();assert_eq!(report.advanced,1);assert!(report.deferred.is_empty(),"{:?}",report.deferred);server.join().unwrap();
+                let final_state=codetether_api::postgres::forgejo_finalization_comment::deliver(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+                assert!(!final_state.advanced);assert_eq!(final_state.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Done);
+                assert_eq!(c.query("SELECT id,metadata::text,status FROM tasks ORDER BY id",&[]).unwrap().rows,before);
             }
         }
         if !needs_recovery {
