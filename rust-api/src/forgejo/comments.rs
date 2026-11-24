@@ -14,6 +14,63 @@ pub struct TerminalComment {
     marker: String,
     body: String,
 }
+/// Explanation attached to an immutable triage decision. The constructor does
+/// not authorize closure or establish that a duplicate is still open.
+pub struct TriageComment(TerminalComment);
+impl TriageComment {
+    pub fn new(task: &str, issue: u64, decision: &super::triage::Decision) -> Result<Self, Error> {
+        if issue == 0 || issue > i64::MAX as u64 {
+            return Err(Error::Invalid);
+        }
+        let message = match decision {
+            super::triage::Decision::Proceed => return Err(Error::Invalid),
+            super::triage::Decision::Duplicate { number } => {
+                if *number == 0 || *number > i64::MAX as u64 || *number == issue {
+                    return Err(Error::Invalid);
+                }
+                format!(
+                    "## CodeTether triage\n\nClosing as a duplicate of #{number}, which already covers this defect. No code was changed."
+                )
+            }
+            super::triage::Decision::NotNeeded { reason } => {
+                if reason.chars().count() > 300 || reason.chars().any(char::is_control) {
+                    return Err(Error::Invalid);
+                }
+                let reason = if reason.is_empty() {
+                    "The evidence describes expected behaviour."
+                } else {
+                    reason
+                };
+                format!(
+                    "## CodeTether triage\n\nClosing: no change is needed. {reason} No code was changed. Reopen if this is a real defect."
+                )
+            }
+        };
+        Self::from_message(task, &message)
+    }
+    fn from_message(task: &str, message: &str) -> Result<Self, Error> {
+        // Reuse the established task-ID and message bounds, with a distinct
+        // legacy triage marker so terminal and triage receipts cannot alias.
+        TerminalComment::new(task, message)?;
+        if message.contains("<!-- codetether-triage:") {
+            return Err(Error::Invalid);
+        }
+        let marker = format!("<!-- codetether-triage:{task} -->");
+        Ok(Self(TerminalComment {
+            body: format!("{message}\n\n{marker}"),
+            marker,
+        }))
+    }
+    /// Recorded text survives later prompt/template changes without rendering
+    /// a different explanation for an already-started remote write.
+    pub fn from_recorded(task: &str, body: &str) -> Result<Self, Error> {
+        let suffix = format!("\n\n<!-- codetether-triage:{task} -->");
+        Self::from_message(task, body.strip_suffix(&suffix).ok_or(Error::Invalid)?)
+    }
+    pub fn body(&self) -> &str {
+        &self.0.body
+    }
+}
 impl TerminalComment {
     /// Preserve the Python terminal marker for reconciliation during migration.
     /// The message is rendered by the trusted workflow, not a raw model response.
@@ -64,6 +121,31 @@ impl Client {
         &self,
         issue: u64,
         comment: &TerminalComment,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Option<u64>, Error> {
+        self.find_comment(issue, comment, false, authorize)
+    }
+    pub fn find_triage_comment(
+        &self,
+        issue: u64,
+        comment: &TriageComment,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Option<u64>, Error> {
+        self.find_comment(issue, &comment.0, true, authorize)
+    }
+    pub fn create_triage_comment(
+        &self,
+        issue: u64,
+        comment: &TriageComment,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<u64, Error> {
+        self.create_terminal_comment(issue, &comment.0, authorize)
+    }
+    fn find_comment(
+        &self,
+        issue: u64,
+        comment: &TerminalComment,
+        exact: bool,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<Option<u64>, Error> {
         let path = self.comment_path(issue)?;
@@ -110,6 +192,9 @@ impl Client {
                     return Err(Error::Unavailable);
                 };
                 if body.lines().any(|line| line == comment.marker) {
+                    if exact && body != &comment.body {
+                        return Err(Error::Unavailable);
+                    }
                     // Multiple matching comments require reconciliation, not another POST.
                     if found.replace(id).is_some() {
                         return Err(Error::Unavailable);

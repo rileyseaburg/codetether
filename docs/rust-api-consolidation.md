@@ -3745,3 +3745,20 @@ Validation: three transport fixture tests passed, covering correct/mismatched
 receipts, missing issues, provider failures, denied access and invalid IDs.
 No live Forgejo issue was changed.
 Strict Clippy passed for all targets.
+
+### Native triage explanation delivery
+
+Added typed triage comments to the shared Forgejo comment transport, preserving
+the Python duplicate/not-needed explanations and `codetether-triage` marker.
+The constructor rejects proceed/self-duplicate decisions, invalid IDs, multiline
+reason injection and embedded reserved markers. Recorded text can be restored
+without rerendering a newer template. Triage reconciliation requires the exact
+recorded body and a complete bounded comment scan; altered or duplicate marker
+matches fail closed. Submission makes one POST and checks its exact receipt.
+Existing terminal-comment behavior remains covered by the same transport suite.
+
+Nine comment tests passed, including the three new triage rendering,
+reconciliation and POST tests. Durable intent storage and workflow execution are
+still required before retiring the Python triage activity. No live comments
+were posted.
+Strict Clippy passed for all targets.
