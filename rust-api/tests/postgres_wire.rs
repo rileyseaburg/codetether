@@ -23263,7 +23263,7 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     let mut c=db.connect();
     c.batch("INSERT INTO tenants(id,realm_name) VALUES('tenant','tenant'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('rem-proof','tenant','Proof','/proof')").unwrap();
     let agent="ctforgejo_9e1fbe45a595b21bd9146db4a011cae0de38f193";
-    let Value::Object(mut fields)=json::parse(r#"{"repository":"owner/repo","pull_request_number":7,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prompt":"Fix","target_agent_name":"placeholder","resume_session_id":"author-session","context_id":"context:1","author_provenance_id":"ctprov_1234567890abcdef","forgejo_author_login":"author","git_signer":"forgejo:author","blocking_findings":1,"nonblocking_findings":0,"finding_ids":["chunk-1-finding-1"]}"#).unwrap() else {panic!()};
+    let Value::Object(mut fields)=json::parse(r#"{"repository":"owner/repo","pull_request_number":7,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prompt":"Fix","target_agent_name":"placeholder","resume_session_id":"author-session","context_id":"forgejo_pr_7_4b7ac3b8dcf3e10797ad","author_provenance_id":"ctprov_1234567890abcdef","forgejo_author_login":"author","git_signer":"forgejo:author","blocking_findings":1,"nonblocking_findings":0,"finding_ids":["chunk-1-finding-1"]}"#).unwrap() else {panic!()};
     fields.insert("target_agent_name".into(),Value::String(agent.into()));
     let request=Request::parse(fields).unwrap();
     let binding=Binding{tenant:"tenant",repository:"owner/repo",workspace:"rem-proof",worker:agent,model:"provider:model"};

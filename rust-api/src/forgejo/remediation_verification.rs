@@ -42,6 +42,9 @@ pub fn verify(
     if repository != request.repository() || tenant != key.tenant {
         return Err(Error::Forbidden);
     }
+    if !request.has_bound_conversation() {
+        return Err(Error::Conflict);
+    }
     let claims = request.claimed_metadata();
     let login = text(&claims, "forgejo_author_login")?;
     if !text(&claims, "git_signer")?.eq_ignore_ascii_case(&format!("forgejo:{login}")) {

@@ -10726,5 +10726,6 @@ work. The runtime rechecks service identity and workspace authorization before
 commit. Independent PR/head, Forgejo signer and agent HMAC checks can record
 `author_verified` evidence for the exact accepted request. Each verification
 uses the current key and current authorization. Stored evidence is historical,
-not dispatch permission. Conversation/finding validation, task creation and
-end-to-end routing remain unfinished.
+not dispatch permission. Verification also requires the repository/PR conversation
+ID emitted by the current review producer. Finding IDs and counts are validated
+as request data. Task creation and end-to-end routing remain unfinished.

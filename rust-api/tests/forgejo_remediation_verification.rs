@@ -14,7 +14,7 @@ use std::{
 };
 const AGENT: &str = "ctforgejo_9e1fbe45a595b21bd9146db4a011cae0de38f193";
 fn request() -> Request {
-    let Value::Object(mut row)=json::parse(r#"{"repository":"owner/repo","pull_request_number":7,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prompt":"Fix","target_agent_name":"placeholder","resume_session_id":"author-session","context_id":"context:1","author_provenance_id":"ctprov_1234567890abcdef","forgejo_author_login":"author","git_signer":"forgejo:author","blocking_findings":1,"nonblocking_findings":0,"finding_ids":["chunk-1-finding-1"]}"#).unwrap() else {panic!()};
+    let Value::Object(mut row)=json::parse(r#"{"repository":"owner/repo","pull_request_number":7,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prompt":"Fix","target_agent_name":"placeholder","resume_session_id":"author-session","context_id":"forgejo_pr_7_4b7ac3b8dcf3e10797ad","author_provenance_id":"ctprov_1234567890abcdef","forgejo_author_login":"author","git_signer":"forgejo:author","blocking_findings":1,"nonblocking_findings":0,"finding_ids":["chunk-1-finding-1"]}"#).unwrap() else {panic!()};
     row.insert("target_agent_name".into(), Value::String(AGENT.into()));
     Request::parse(row).unwrap()
 }
@@ -171,6 +171,25 @@ fn refuses_wrong_destination_and_checks_authorization_before_and_after_reads() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let client = LocalClient::new(listener.local_addr().unwrap(), Duration::from_secs(3)).unwrap();
+    let Value::Object(mut changed) = request().to_value() else {
+        panic!()
+    };
+    changed.insert(
+        "context_id".into(),
+        Value::String("other-conversation".into()),
+    );
+    assert_eq!(
+        remediation_verification::verify(
+            &client,
+            "owner/repo",
+            "tenant",
+            &Request::parse(changed).unwrap(),
+            &key(),
+            || panic!("unbound conversation reached authorization")
+        )
+        .unwrap_err(),
+        Error::Conflict
+    );
     assert_eq!(
         remediation_verification::verify(
             &client,

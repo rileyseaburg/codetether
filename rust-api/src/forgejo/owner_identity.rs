@@ -1,4 +1,4 @@
-//! Stable legacy owner identifiers. SHA-1 is used only for UUIDv5 compatibility.
+//! Stable legacy identifiers. SHA-1 is used only for identifier compatibility.
 use super::{publisher::Error, review_evidence::digest};
 pub fn identities(repository: &str, number: u64, head: &str) -> Result<(String, String), Error> {
     let parts: Vec<_> = repository.split('/').collect();
@@ -40,7 +40,7 @@ pub fn identities(repository: &str, number: u64, head: &str) -> Result<(String, 
         format!("forgejo-review-{}", &digest(key.as_bytes())[..40]),
     ))
 }
-fn sha1(input: &[u8]) -> [u8; 20] {
+pub(super) fn sha1(input: &[u8]) -> [u8; 20] {
     let mut bytes = input.to_vec();
     bytes.push(0x80);
     while bytes.len() % 64 != 56 {

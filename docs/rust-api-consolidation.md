@@ -4624,3 +4624,31 @@ folder collision; the shared fixture now adds a process-local atomic sequence.
 After fixing the fixture collision, both remediation PostgreSQL integration
 tests passed concurrently with all bundled migrations. Strict Clippy passed
 for all targets.
+
+### Current producer conversation continuity
+
+The active producer at
+`/home/riley/spotlessbinco/scripts/codetether-review/author_delivery.sh` uses
+`forgejo_pr_{number}_{first20hex}` where the digest is Git's SHA-1 blob hash of
+`{repository}#{number}`. Its checkout uses SHA-1 object format. This differs
+from older unintegrated design patches under the agent's evidence directory;
+those patches are not the current wire contract.
+
+Rust now derives the current producer's identifier directly, using the existing
+SHA-1 implementation for identifier compatibility only. Author verification
+rejects a different `context_id` before network I/O. The conversation remains
+stable across head and author changes, as in the producer; signed session
+provenance separately proves author/session ownership. This identifier alone
+is not an authorization credential. Intake still accepts unverified claims,
+but an incorrect conversation cannot pass verification.
+
+The compatibility unit test uses a vector independently computed with
+`printf 'owner/repo#7' | git hash-object --stdin`. It checks repository/PR binding
+and stability across head/author changes. The transport test checks rejection
+of an unbound conversation before authorization or network access.
+
+Validation: eight remediation/provenance unit tests, three verification
+transport tests, and the PostgreSQL author-evidence integration test passed.
+Strict Clippy passed for all targets. Findings remain structurally validated
+request data (unique IDs and exact counts), not claims authenticated by the
+author signature; task creation and endpoint integration are still pending.

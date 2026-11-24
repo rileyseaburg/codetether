@@ -138,6 +138,23 @@ impl Request {
     pub fn idempotency_key(&self) -> String {
         format!("review-remediation:{}", self.head())
     }
+    /// Current review producer's Git SHA-1 blob identifier, scoped to repository
+    /// and PR. This identifier is not a proof of author or session ownership.
+    pub fn conversation_id(&self) -> String {
+        let content = format!("{}#{}", self.repository(), self.pull_request());
+        let mut blob = format!("blob {}\0", content.len()).into_bytes();
+        blob.extend_from_slice(content.as_bytes());
+        let digest: String = super::owner_identity::sha1(&blob)
+            .iter()
+            .take(10)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("forgejo_pr_{}_{}", self.pull_request(), digest)
+    }
+
+    pub fn has_bound_conversation(&self) -> bool {
+        string(&self.fields, "context_id").expect("validated request") == self.conversation_id()
+    }
     /// Stable remote creation intent, suitable for persistence before sending.
     /// Provenance remains a claim until checked by the admission layer.
     pub fn creation_payload(&self) -> Value {
@@ -233,6 +250,33 @@ mod tests {
         assert_eq!(claims["conversation_id"], claims["context_id"]);
         assert!(!claims.contains_key("provenance_verified"));
         assert!(!claims.contains_key("prompt"));
+    }
+    #[test]
+    fn conversation_matches_current_git_blob_protocol_and_is_stable_across_heads() {
+        // Independently obtained with: printf 'owner/repo#7' | git hash-object --stdin
+        let expected = "forgejo_pr_7_4b7ac3b8dcf3e10797ad";
+        let mut f = fields();
+        assert_eq!(
+            Request::parse(f.clone()).unwrap().conversation_id(),
+            expected
+        );
+        assert!(!Request::parse(f.clone()).unwrap().has_bound_conversation());
+        f.insert("context_id".into(), Value::String(expected.into()));
+        assert!(Request::parse(f.clone()).unwrap().has_bound_conversation());
+        f.insert("head_sha".into(), Value::String("b".repeat(40)));
+        f.insert(
+            "target_agent_name".into(),
+            Value::String("another-author".into()),
+        );
+        assert!(Request::parse(f.clone()).unwrap().has_bound_conversation());
+        for (key, value) in [
+            ("repository", Value::String("other/repo".into())),
+            ("pull_request_number", 8_u64.into()),
+        ] {
+            let mut changed = f.clone();
+            changed.insert(key.into(), value);
+            assert!(!Request::parse(changed).unwrap().has_bound_conversation());
+        }
     }
     #[test]
     fn rejects_unsafe_or_ambiguous_routing() {
