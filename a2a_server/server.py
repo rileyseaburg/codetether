@@ -24,13 +24,11 @@ from .policy_middleware import PolicyAuthorizationMiddleware
 try:
     from .github_app import (
         github_webhook_router,
-        rudder_incident_router,
     )
 
     GITHUB_APP_ROUTES_AVAILABLE = True
 except ImportError:
     github_webhook_router = None
-    rudder_incident_router = None
     GITHUB_APP_ROUTES_AVAILABLE = False
 
 # Import policy engine for centralized authorization
@@ -164,16 +162,14 @@ class A2AServer:
 
         # Include billing API routes for subscription management
 
-        # Include remaining GitHub App webhook and incident routes
+        # Include remaining GitHub App webhook routes
         if (
             GITHUB_APP_ROUTES_AVAILABLE
             and github_webhook_router
-            and rudder_incident_router
         ):
             self.app.include_router(github_webhook_router)
-            self.app.include_router(rudder_incident_router)
             logger.info(
-                'GitHub App routes mounted at /v1/webhooks/github and /v1/integrations/rudder/log-incidents'
+                'GitHub App route mounted at /v1/webhooks/github'
             )
 
         self.app.include_router(forgejo_webhook_router)

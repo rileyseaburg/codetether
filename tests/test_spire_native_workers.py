@@ -7,12 +7,11 @@ import pytest
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.applications import Starlette
-from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from a2a_server import policy, policy_middleware, spiffe_auth, worker_auth
+from a2a_server import policy, policy_middleware, spiffe_auth
 from a2a_server.policy_middleware import (
     PolicyAuthorizationMiddleware,
     worker_identity_allowed,
@@ -176,52 +175,3 @@ def test_shared_token_rejected_in_spire_native_mode(gate):
 def test_shared_token_accepted_during_migration(gate):
     gate.setenv('SPIFFE_ALLOW_TOKEN_LEGACY', 'true')
     assert _get('shared').status_code == HTTP_OK
-
-
-# ── /v1/worker/* (worker_auth.verify_auth) ───────────────────────
-
-
-def _worker_request(token):
-    return StarletteRequest(
-        {
-            'type': 'http',
-            'method': 'GET',
-            'path': '/v1/worker/tasks/stream',
-            'headers': [(b'authorization', f'Bearer {token}'.encode())],
-            'query_string': b'',
-        }
-    )
-
-
-@pytest.fixture
-def worker_sse(spire):
-    worker_auth.get_auth_tokens_set.cache_clear()
-    spire.delenv('A2A_AUTH_TOKENS', raising=False)
-    spire.setenv('SPIFFE_WORKER_IDS', WORKER_ID)
-    yield worker_auth
-    worker_auth.get_auth_tokens_set.cache_clear()
-
-
-def test_worker_sse_allow_listed_svid(worker_sse):
-    token = _svid(WORKER_ID)
-    assert worker_sse.verify_auth(_worker_request(token)) == WORKER_ID
-
-
-def test_worker_sse_other_workload_forbidden(worker_sse):
-    with pytest.raises(Exception) as exc:
-        worker_sse.verify_auth(_worker_request(_svid(OTHER_ID)))
-    assert exc.value.status_code == HTTP_FORBIDDEN
-
-
-@pytest.mark.asyncio
-async def test_worker_or_user_path_rejects_spiffe(worker_sse, spire):
-    async def as_spiffe_user(request):
-        token = spiffe_auth.bearer_token(request)
-        return spiffe_auth.validate_jwt_svid(token).to_policy_user()
-
-    spire.setattr(policy, '_resolve_user', as_spiffe_user)
-    with pytest.raises(Exception) as exc:
-        await worker_sse.verify_worker_or_user_auth(
-            _worker_request(_svid(OTHER_ID))
-        )
-    assert exc.value.status_code == HTTP_FORBIDDEN

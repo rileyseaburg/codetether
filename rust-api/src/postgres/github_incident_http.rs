@@ -14,6 +14,80 @@ use crate::{
     json::{self, Object, Value},
 };
 pub const PATH: &str = "/v1/integrations/rudder/log-incidents";
+/// Resolve only operator-enrolled repositories in the authenticated tenant.
+/// Configuration is reloaded for each request; caller fields cannot select a key.
+pub fn from_env<A: Authenticate>(runtime: &Runtime<A>, request: &Request) -> Response {
+    use crate::policy::access::IdentityVerifier;
+    use crate::protocol::rpc::tasks::AccessError;
+    let (_, body) = match parse(request) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let user = match runtime
+        .authentication
+        .authenticate(request)
+        .and_then(|i| i.verify())
+    {
+        Ok(user) => user,
+        Err(error) => {
+            return failure(
+                match error {
+                    AccessError::Unauthenticated => 401,
+                    AccessError::Forbidden => 403,
+                    _ => 503,
+                },
+                "incident_identity_unavailable",
+            );
+        }
+    };
+    let Some(Value::String(tenant)) = user.get("tenant_id") else {
+        return failure(403, "incident_tenant_required");
+    };
+    let incident = match crate::github::incident::Incident::parse(&body) {
+        Ok(incident) => incident,
+        Err(_) => return failure(400, "invalid_incident"),
+    };
+    let Some(path) = std::env::var_os("CODETETHER_GITHUB_WEBHOOK_FILE") else {
+        return failure(503, "github_incident_not_configured");
+    };
+    let config = match crate::github::webhook_config::Config::load(std::path::Path::new(&path)) {
+        Ok(config) => config,
+        Err(_) => return failure(503, "github_incident_configuration_unavailable"),
+    };
+    let mut matches = config.repositories.iter().filter(|r| {
+        r.tenant == *tenant
+            && r.repository == incident.repository()
+            && r.installation == incident.installation()
+    });
+    let Some(repo) = matches.next() else {
+        return failure(403, "repository_not_enrolled");
+    };
+    if matches.next().is_some() {
+        return failure(503, "ambiguous_incident_repository");
+    }
+    let binding = Binding {
+        tenant: &repo.tenant,
+        repository: &repo.repository,
+        installation: repo.installation,
+        workspace: &repo.workspace,
+        worker: &repo.worker,
+        model: &repo.model,
+    };
+    let credentials = match crate::github::workspace_credentials::Config::from_env() {
+        Ok(Some(config)) => config,
+        _ => return failure(503, "github_incident_credentials_unavailable"),
+    };
+    let (mut session, signer) = match credentials.session_for(&binding) {
+        Ok(value) => value,
+        Err(_) => return failure(503, "github_incident_credentials_not_enrolled"),
+    };
+    handle_session(runtime, &binding, &mut session, request, |input| {
+        signer
+            .sign(input, || true)
+            .map_err(|_| crate::github::installation_token::Error::Unavailable)
+    })
+}
+
 fn header<'a>(request: &'a Request, name: &'a str) -> Result<Option<&'a str>, ()> {
     let mut values = request.header_values(name);
     let value = values
@@ -204,6 +278,65 @@ mod tests {
             outcome,
         }
     }
+    #[test]
+    fn mounted_route_rejects_anonymous_before_configuration_or_network() {
+        use crate::{conversations::worker_sync, policy, protocol::rpc::tasks::AccessError};
+        struct Denied;
+        impl policy::access::IdentityVerifier for Denied {
+            fn verify(&self) -> Result<Object, AccessError> {
+                Err(AccessError::Unauthenticated)
+            }
+        }
+        impl worker_sync::IdentityVerifier for Denied {
+            fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
+                Err(worker_sync::Error::Unauthenticated)
+            }
+        }
+        impl Authenticate for Denied {
+            type Identity = Denied;
+            fn authenticate(&self, _: &Request) -> Result<Denied, AccessError> {
+                Err(AccessError::Unauthenticated)
+            }
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let runtime = Runtime {
+            authentication: Denied,
+            signup: None,
+            tenant_billing: None,
+            billing_portal: None,
+            execution_publisher: std::sync::Arc::new(|_: &crate::execution::AgentTask| Ok(())),
+            loops: Default::default(),
+            mcp: None,
+            database: super::super::usage::Config {
+                endpoint: super::super::usage::Endpoint::Tcp(address),
+                password: None,
+                user: "unused".into(),
+                database: "unused".into(),
+                timeout: std::time::Duration::from_secs(1),
+            },
+            opa: policy::Opa::new(address).unwrap(),
+            roles: Default::default(),
+            workers: crate::workers::ConnectedRegistry::new(1, 1).unwrap(),
+            routing: Default::default(),
+            local_bearer: None,
+            local_runtime: None,
+        };
+        let now = crate::timestamp::Timestamp::now_naive_utc().unwrap();
+        let response = runtime
+            .handle(&request(), &now)
+            .expect("mounted incident route");
+        assert_eq!(response.status, 401);
+        let mut invalid = request();
+        invalid.method = "GET".into();
+        assert_eq!(runtime.handle(&invalid, &now).unwrap().status, 405);
+        invalid = request();
+        invalid.headers.pop();
+        assert_eq!(runtime.handle(&invalid, &now).unwrap().status, 400);
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
+    }
+
     #[test]
     fn invalid_http_never_invokes_workflow() {
         let mut cases = vec![];

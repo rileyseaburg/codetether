@@ -3115,3 +3115,23 @@ worker-stream tests exercise TCP delivery, concurrent publication/resume,
 overflow disconnection and reconnect replay. Native routing and time-gate
 fixtures preserve capability normalization and worker freshness cases. No new
 protocol or Python runtime is needed for these contracts.
+
+## Activate the native Rudder incident route
+
+Mounted the existing Rust incident adapter at
+`POST /v1/integrations/rudder/log-incidents`. It resolves the incoming identity's
+tenant before selecting an explicitly enrolled GitHub repository, then requires
+exact credential enrollment for tenant, workspace, repository and installation.
+The existing Vault Transit signer and local GitHub gateway handle token refresh;
+existing runtime checks reauthorize workspace access before signing and writes.
+
+Removed the Python route and the worker-auth helper for which it was the last
+application caller. Retained Python Keycloak audience and SPIFFE policy tests.
+The native endpoint adds the required `Idempotency-Key` header; its durable
+receipts prevent blind repeated publication. No existing incident data is removed.
+Configuration and the client migration contract are in the Rust README.
+
+Validation passed: 15 native incident tests (including mounted-route rejection
+and exact credential enrollment), the full PostgreSQL HTTP runtime suite,
+strict Clippy across all targets, 23 remaining Python authentication/bridge
+tests, and a legacy-server import check. Live external publication was not run.

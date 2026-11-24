@@ -584,9 +584,21 @@ live identity and workspace checks before token refresh. Invalid request
 content and mismatched bindings cannot reach the signer. Failed refresh does
 not admit an incident or fall back to stale credentials. Session and HTTP
 errors retain their existing status mappings.
-The adapter is not yet registered by the production listener: selecting and
-configuring the production signing backend remains necessary. No private-key
-implementation or third-party crypto dependency has been introduced.
+The production listener now routes this endpoint. Configure
+`CODETETHER_GITHUB_WEBHOOK_FILE` with the repository's tenant, workspace, worker
+and model enrollment, and `CODETETHER_GITHUB_CREDENTIAL_FILE` with matching
+repository/installation/tenant/workspace credentials. The latter selects the
+existing local GitHub gateway and Vault Transit signer; caller JSON cannot
+select a signing key. Both files are read for each request. The incoming
+credential, not the webhook service token, supplies incident authority.
+
+Missing configuration returns 503; a repository outside the caller's tenant
+returns 403. Ambiguous enrollment fails closed. The route requires JSON and an
+`Idempotency-Key`; callers migrating from the retired Python endpoint must add
+that header and use an authenticated native identity. Shared worker tokens and
+the Python anonymous-worker development switch do not authenticate this route.
+No private-key implementation or third-party crypto dependency is introduced.
+The Python Rudder route and its last-use worker-auth helper have been removed.
 
 ## Agent provenance verifier
 

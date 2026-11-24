@@ -194,6 +194,9 @@ impl<A: Authenticate> Runtime<A> {
                 .or_else(|| std::env::var("FORGEJO_WEBHOOK_SECRET").ok());
             return Some(super::session_view::handle(request, &self.database, now, secret.as_deref()));
         }
+        if path == super::github_incident_http::PATH {
+            return Some(super::github_incident_http::from_env(self, request));
+        }
         if path == super::github_webhook::PATH {
             return Some(super::github_webhook::from_env(self, request));
         }

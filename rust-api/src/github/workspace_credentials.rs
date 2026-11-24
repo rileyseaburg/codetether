@@ -181,6 +181,31 @@ impl Config {
             repositories,
         })
     }
+    pub(crate) fn session_for(
+        &self,
+        binding: &crate::postgres::github_inbox::Binding<'_>,
+    ) -> Result<(Session<'_>, &Signer), Error> {
+        let row = self
+            .repositories
+            .iter()
+            .find(|r| {
+                r.tenant == binding.tenant
+                    && r.workspace == binding.workspace
+                    && r.repository == binding.repository
+                    && r.installation == binding.installation
+            })
+            .ok_or(Error::Forbidden)?;
+        Ok((
+            Session::new(SessionConfig {
+                address: self.address,
+                client_id: &self.client_id,
+                key: &self.key,
+                installation: row.installation,
+                repository: &row.repository,
+            })?,
+            &self.signer,
+        ))
+    }
     pub fn bound(&self, tenant: &str, workspace: &str) -> bool {
         self.repositories
             .iter()
@@ -393,6 +418,45 @@ mod tests {
             server.join().unwrap();
         }
     }
+    #[test]
+    fn incident_session_requires_exact_enrollment_without_network_io() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (config, _) = config(listener.local_addr().unwrap());
+        let binding = crate::postgres::github_inbox::Binding {
+            tenant: "t",
+            workspace: "w",
+            repository: "owner/repo",
+            installation: 7,
+            worker: "worker",
+            model: "model",
+        };
+        let (session, _) = config.session_for(&binding).unwrap();
+        assert_eq!(session.repository(), "owner/repo");
+        assert_eq!(session.installation(), 7);
+        for bad in [
+            crate::postgres::github_inbox::Binding {
+                tenant: "other",
+                ..binding
+            },
+            crate::postgres::github_inbox::Binding {
+                workspace: "other",
+                ..binding
+            },
+            crate::postgres::github_inbox::Binding {
+                repository: "other/repo",
+                ..binding
+            },
+            crate::postgres::github_inbox::Binding {
+                installation: 8,
+                ..binding
+            },
+        ] {
+            assert!(matches!(config.session_for(&bad), Err(Error::Forbidden)));
+        }
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
+    }
+
     #[test]
     fn wrong_repository_or_workspace_never_reaches_signer() {
         let (config, _) = config("127.0.0.1:1".parse().unwrap());

@@ -1,11 +1,5 @@
-"""Zero-trust tests: Keycloak audience binding and fail-closed worker auth."""
+"""Keycloak audience binding for remaining Python authentication."""
 
-import pytest
-
-from fastapi import HTTPException
-from starlette.requests import Request
-
-from a2a_server import spiffe_auth, worker_auth
 from a2a_server.keycloak_audience import (
     allowed_audiences,
     audience_allowed,
@@ -14,7 +8,6 @@ from a2a_server.keycloak_audience import (
 
 
 ALLOWED = frozenset({'a2a-monitor'})
-HTTP_UNAUTHORIZED = 401
 
 
 class TestKeycloakAudience:
@@ -48,45 +41,3 @@ class TestKeycloakAudience:
 
     def test_collects_aud_and_azp(self):
         assert token_audiences({'aud': ['x'], 'azp': 'y'}) == {'x', 'y'}
-
-
-def _request() -> Request:
-    return Request(
-        {
-            'type': 'http',
-            'method': 'GET',
-            'path': '/v1/worker/tasks',
-            'headers': [],
-            'query_string': b'',
-        }
-    )
-
-
-@pytest.fixture
-def no_credentials(monkeypatch):
-    worker_auth.get_auth_tokens_set.cache_clear()
-    monkeypatch.delenv('A2A_AUTH_TOKENS', raising=False)
-    monkeypatch.delenv('A2A_ALLOW_UNAUTHENTICATED_WORKERS', raising=False)
-    yield monkeypatch
-    worker_auth.get_auth_tokens_set.cache_clear()
-
-
-def test_no_credentials_fails_closed(no_credentials):
-    no_credentials.setattr(spiffe_auth, 'spiffe_enabled', lambda: False)
-    with pytest.raises(HTTPException) as exc:
-        worker_auth.verify_auth(_request())
-    assert exc.value.status_code == HTTP_UNAUTHORIZED
-
-
-def test_spiffe_legacy_without_tokens_fails_closed(no_credentials):
-    no_credentials.setattr(spiffe_auth, 'spiffe_enabled', lambda: True)
-    no_credentials.setattr(spiffe_auth, 'allow_token_legacy', lambda: True)
-    with pytest.raises(HTTPException) as exc:
-        worker_auth.verify_auth(_request())
-    assert exc.value.status_code == HTTP_UNAUTHORIZED
-
-
-def test_explicit_dev_opt_out_allows(no_credentials):
-    no_credentials.setattr(spiffe_auth, 'spiffe_enabled', lambda: False)
-    no_credentials.setenv('A2A_ALLOW_UNAUTHENTICATED_WORKERS', 'true')
-    assert worker_auth.verify_auth(_request()) is None
