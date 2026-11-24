@@ -5838,3 +5838,25 @@ No shared development database or production service was migrated.
 The native binary must be built or installed for remaining Python services;
 selection and build instructions are in rust-api/README.md. The full Python
 application migration remains incomplete.
+
+### Native RLS catalog diagnostics and legacy utility retirement
+
+Added codetether-db-diagnostics --rls-status. It reports the five legacy tenant
+tables in one read-only catalog snapshot, including missing tables, enabled and
+forced flags, and policy counts. Unlike the removed Python query, it reads
+relforcerowsecurity from pg_class. Missing tables prevent overall enabled=true;
+query failures remain errors. No policies, row data or audit history are changed.
+
+Removed the unused rls.py module and seven unused database wrappers for context
+inspection, tenant query convenience, disabling RLS and status inspection.
+Searches found no application or tooling callers outside that unused module.
+Active tenant/admin scopes and run_server.py's enable/configuration helpers
+remain. Explicit administrative SQL and its optional audit table/function are
+retained; removing unused Python audit helpers does not imply native automatic
+audit capture. Operational boundaries are in docs/operations/rls.md.
+
+Validation: 199 focused Python regressions pass, along with the native diagnostic
+CLI test and strict Clippy. A real PostgreSQL test passes (4.65 seconds) for
+missing tables, mixed/full enablement, forced flags, policy counts and unchanged
+row data. This is a catalog diagnostic, not proof of deployed tenant isolation
+or completion of the full application migration.

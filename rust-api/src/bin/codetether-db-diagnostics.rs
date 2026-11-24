@@ -13,10 +13,11 @@ fn run() -> Result<(), &'static str> {
         || args == ["--worker-registry-size", "-h"]
     {
         println!(
-            "Usage: codetether-db-diagnostics --github-progress-gap TENANT [AFTER_RUN_ID]\n       codetether-db-diagnostics --worker-registry-size\n       codetether-db-diagnostics --worker-query-check TENANT\n\nReads DATABASE_URL (or A2A_DATABASE_URL). Prints worker counts and model-catalog byte sizes grouped by activity in the last 24 hours, then workspace counts and configuration byte sizes. Runs a read-only snapshot with a 15-second statement timeout. Uses the native PostgreSQL transport: Unix sockets or loopback TCP, no remote TLS. Does not apply migrations or print payloads or credentials. Progress-gap reports at most 100 legacy running fire-and-forget run identifiers missing a matching native admission, with a continuation cursor and structural flags; it never prints URLs or metadata and does not enroll runs. Worker-query check uses the API SQL with its default 24-hour filter, no live connection overrides, and a 5 MB response budget."
+            "Usage: codetether-db-diagnostics --rls-status\n       codetether-db-diagnostics --github-progress-gap TENANT [AFTER_RUN_ID]\n       codetether-db-diagnostics --worker-registry-size\n       codetether-db-diagnostics --worker-query-check TENANT\n\nReads DATABASE_URL (or A2A_DATABASE_URL). RLS status reports existence, enabled/forced flags and policy counts for the five legacy tenant tables; it does not prove policy correctness. Prints worker counts and model-catalog byte sizes grouped by activity in the last 24 hours, then workspace counts and configuration byte sizes. Runs a read-only snapshot with a 15-second statement timeout. Uses the native PostgreSQL transport: Unix sockets or loopback TCP, no remote TLS. Does not apply migrations or print payloads or credentials. Progress-gap reports at most 100 legacy running fire-and-forget run identifiers missing a matching native admission, with a continuation cursor and structural flags; it never prints URLs or metadata and does not enroll runs. Worker-query check uses the API SQL with its default 24-hour filter, no live connection overrides, and a 5 MB response budget."
         );
         return Ok(());
     }
+    let rls = args == ["--rls-status"];
     let gap = match args.as_slice() {
         [mode, tenant] if mode == "--github-progress-gap" => Some((tenant.as_str(), None)),
         [mode, tenant, after] if mode == "--github-progress-gap" => {
@@ -34,7 +35,7 @@ fn run() -> Result<(), &'static str> {
         return Err("invalid progress-gap arguments");
     }
     let tenant = match args.as_slice() {
-        [mode] if mode == "--worker-registry-size" => None,
+        [mode] if mode == "--worker-registry-size" || mode == "--rls-status" => None,
         [mode, tenant]
             if mode == "--worker-query-check"
                 && !tenant.is_empty()
@@ -66,7 +67,9 @@ fn run() -> Result<(), &'static str> {
             return Err("invalid diagnostic transaction state");
         }
     }
-    let output = if let Some((tenant, after)) = gap {
+    let output = if rls {
+        vec![rls_status(&mut connection)?]
+    } else if let Some((tenant, after)) = gap {
         vec![github_progress_gap(&mut connection, tenant, after)?]
     } else if let Some(tenant) = tenant {
         vec![worker_query(&mut connection, tenant)?]
@@ -235,4 +238,23 @@ fn github_progress_gap(
             },
         ),
     ])))
+}
+
+fn rls_status(connection: &mut Session) -> Result<json::Value, &'static str> {
+    let result = connection
+        .query(include_str!("../../sql/rls_status.sql"), &[])
+        .map_err(|_| "cannot inspect RLS status")?;
+    if result.transaction != Transaction::InTransaction {
+        return Err("invalid RLS diagnostic transaction");
+    }
+    let [row] = result.rows.as_slice() else {
+        return Err("invalid RLS diagnostic row count");
+    };
+    let [Some(raw)] = row.as_slice() else {
+        return Err("missing RLS diagnostic");
+    };
+    if raw.len() > 16384 {
+        return Err("RLS diagnostic exceeds output budget");
+    }
+    json::parse(raw).map_err(|_| "invalid RLS diagnostic JSON")
 }

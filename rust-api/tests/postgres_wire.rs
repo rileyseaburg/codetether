@@ -23695,3 +23695,43 @@ fn queue_order_applies_priority_then_configured_recency_to_both_discovery_paths(
         }
     }
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn native_rls_diagnostic_reports_missing_enabled_forced_and_policy_counts() {
+    use codetether_api::{json::{self, Value}, postgres::usage::Endpoint};
+    let db = Database::start_transport(true);
+    let Endpoint::Tcp(address) = db.endpoint() else { panic!("TCP") };
+    let inspect = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_codetether-db-diagnostics"))
+            .env_clear().env("DATABASE_URL", format!("postgresql://postgres@{address}/postgres"))
+            .arg("--rls-status").output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let Value::Object(report) = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap() else { panic!("report") };
+        report
+    };
+    let missing = inspect();
+    assert_eq!(missing["enabled"], Value::Bool(false));
+    let Value::Object(tables) = &missing["tables"] else { panic!("tables") };
+    assert_eq!(tables.len(), 5);
+    for table in tables.values() {
+        let Value::Object(table) = table else { panic!("table") };
+        assert_eq!(table["exists"], Value::Bool(false));
+        assert_eq!(table["rls_enabled"], Value::Bool(false));
+    }
+    let mut connection = db.connect();
+    connection.batch("CREATE TABLE workers(id integer); ALTER TABLE workers ENABLE ROW LEVEL SECURITY; ALTER TABLE workers FORCE ROW LEVEL SECURITY; CREATE POLICY fixture_policy ON workers USING (true); INSERT INTO workers VALUES (7);").unwrap();
+    let partial = inspect();
+    assert_eq!(partial["enabled"], Value::Bool(false));
+    let Value::Object(tables) = &partial["tables"] else { panic!("tables") };
+    let Value::Object(worker) = &tables["workers"] else { panic!("worker") };
+    assert_eq!(worker["exists"], Value::Bool(true));
+    assert_eq!(worker["rls_enabled"], Value::Bool(true));
+    assert_eq!(worker["rls_forced"], Value::Bool(true));
+    assert_eq!(worker["policy_count"], Value::from(1_u64));
+    connection.batch("CREATE TABLE workspaces(id integer); CREATE TABLE tasks(id integer); CREATE TABLE sessions(id integer); CREATE TABLE rbac_user_roles(id integer); ALTER TABLE workspaces ENABLE ROW LEVEL SECURITY; ALTER TABLE tasks ENABLE ROW LEVEL SECURITY; ALTER TABLE sessions ENABLE ROW LEVEL SECURITY; ALTER TABLE rbac_user_roles ENABLE ROW LEVEL SECURITY;").unwrap();
+    assert_eq!(inspect()["enabled"], Value::Bool(true));
+    connection.batch("ALTER TABLE sessions DISABLE ROW LEVEL SECURITY").unwrap();
+    assert_eq!(inspect()["enabled"], Value::Bool(false));
+    assert_eq!(connection.query("SELECT id::text FROM workers", &[]).unwrap().rows, vec![vec![Some("7".into())]]);
+}

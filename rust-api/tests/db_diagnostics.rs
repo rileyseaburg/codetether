@@ -9,8 +9,10 @@ fn diagnostic_help_needs_no_database_and_failures_do_not_echo_credentials() {
         .unwrap();
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("--worker-registry-size"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--rls-status"));
     for args in [
         vec!["--worker-registry-size"],
+        vec!["--rls-status"],
         vec!["unknown-secret-argument"],
         vec!["--worker-query-check", "tenant"],
     ] {

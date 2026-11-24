@@ -17,7 +17,7 @@ Row-Level Security (RLS):
     Use the tenant_scope() context manager or set_tenant_context() to set the
     tenant context before executing queries.
 
-    See a2a_server/rls.py for RLS utilities and documentation.
+    See docs/operations/rls.md for native diagnostics and remaining legacy scopes.
 """
 
 import asyncio
@@ -587,28 +587,6 @@ async def clear_tenant_context(conn) -> None:
         logger.warning(f'Failed to clear tenant context: {e}')
 
 
-async def get_tenant_context(conn) -> Optional[str]:
-    """Get the current tenant context from the database connection.
-
-    Args:
-        conn: asyncpg connection object
-
-    Returns:
-        The current tenant ID or None if not set
-    """
-    if not RLS_ENABLED:
-        return None
-
-    try:
-        result = await conn.fetchval(
-            "SELECT current_setting('app.current_tenant_id', true)"
-        )
-        return result
-    except Exception as e:
-        logger.debug(f'Failed to get tenant context: {e}')
-        return None
-
-
 @asynccontextmanager
 async def tenant_scope(tenant_id: str):
     """Context manager for tenant-scoped database operations.
@@ -679,74 +657,6 @@ async def admin_scope():
         await pool.release(conn)
 
 
-async def db_execute_as_tenant(tenant_id: str, query: str, *args) -> Any:
-    """Execute a query with tenant context.
-
-    Convenience function for executing a single query within tenant scope.
-
-    Args:
-        tenant_id: The tenant UUID
-        query: SQL query to execute
-        *args: Query parameters
-
-    Returns:
-        Query result
-    """
-    async with tenant_scope(tenant_id) as conn:
-        return await conn.execute(query, *args)
-
-
-async def db_fetch_as_tenant(tenant_id: str, query: str, *args) -> List[Any]:
-    """Fetch rows with tenant context.
-
-    Convenience function for fetching rows within tenant scope.
-
-    Args:
-        tenant_id: The tenant UUID
-        query: SQL query to execute
-        *args: Query parameters
-
-    Returns:
-        List of rows
-    """
-    async with tenant_scope(tenant_id) as conn:
-        return await conn.fetch(query, *args)
-
-
-async def db_fetchrow_as_tenant(
-    tenant_id: str, query: str, *args
-) -> Optional[Any]:
-    """Fetch a single row with tenant context.
-
-    Args:
-        tenant_id: The tenant UUID
-        query: SQL query to execute
-        *args: Query parameters
-
-    Returns:
-        Single row or None
-    """
-    async with tenant_scope(tenant_id) as conn:
-        return await conn.fetchrow(query, *args)
-
-
-async def db_fetchval_as_tenant(
-    tenant_id: str, query: str, *args
-) -> Optional[Any]:
-    """Fetch a single value with tenant context.
-
-    Args:
-        tenant_id: The tenant UUID
-        query: SQL query to execute
-        *args: Query parameters
-
-    Returns:
-        Single value or None
-    """
-    async with tenant_scope(tenant_id) as conn:
-        return await conn.fetchval(query, *args)
-
-
 # ========================================
 # RLS Migration Support
 # ========================================
@@ -808,115 +718,6 @@ async def db_enable_rls() -> Dict[str, Any]:
     except Exception as e:
         logger.error(f'Failed to enable RLS: {e}')
         return {'status': 'error', 'message': str(e)}
-
-
-async def db_disable_rls() -> Dict[str, Any]:
-    """Disable RLS by running the disable_rls.sql migration.
-
-    This disables Row-Level Security and removes all policies.
-
-    Returns:
-        Dict with migration result
-    """
-    from pathlib import Path
-
-    migrations_path = Path(__file__).parent / 'migrations'
-    disable_rls_file = migrations_path / 'disable_rls.sql'
-
-    if not disable_rls_file.exists():
-        return {
-            'status': 'error',
-            'message': f'RLS rollback not found: {disable_rls_file}',
-        }
-
-    pool = await get_pool()
-    if not pool:
-        return {'status': 'error', 'message': 'Database pool not available'}
-
-    try:
-        async with pool.acquire() as conn:
-            sql_content = disable_rls_file.read_text()
-            await conn.execute(sql_content)
-
-        logger.info('RLS disabled successfully')
-        return {
-            'status': 'success',
-            'message': 'RLS disabled on all tenant-scoped tables',
-        }
-    except Exception as e:
-        logger.error(f'Failed to disable RLS: {e}')
-        return {'status': 'error', 'message': str(e)}
-
-
-async def get_rls_status() -> Dict[str, Any]:
-    """Get the current RLS status for all tenant-scoped tables.
-
-    Returns:
-        Dict with RLS status for each table and overall configuration
-    """
-    pool = await get_pool()
-    if not pool:
-        return {'enabled': False, 'database_available': False, 'tables': {}}
-
-    try:
-        async with pool.acquire() as conn:
-            # Check RLS status on each table
-            rows = await conn.fetch("""
-                SELECT
-                    schemaname,
-                    tablename,
-                    rowsecurity as rls_enabled,
-                    forcerowsecurity as rls_forced
-                FROM pg_tables
-                WHERE schemaname = 'public'
-                AND tablename IN ('workers', 'workspaces', 'tasks', 'sessions', 'rbac_user_roles')
-            """)
-
-            tables = {}
-            all_enabled = True
-
-            for row in rows:
-                tables[row['tablename']] = {
-                    'rls_enabled': row['rls_enabled'],
-                    'rls_forced': row['rls_forced'],
-                }
-                if not row['rls_enabled']:
-                    all_enabled = False
-
-            # Check for policies
-            policies = await conn.fetch("""
-                SELECT tablename, policyname
-                FROM pg_policies
-                WHERE schemaname = 'public'
-                AND tablename IN ('workers', 'workspaces', 'tasks', 'sessions', 'rbac_user_roles')
-            """)
-
-            policy_count: Dict[str, int] = {}
-            for policy in policies:
-                table = policy['tablename']
-                if table not in policy_count:
-                    policy_count[table] = 0
-                policy_count[table] += 1
-
-            for table in tables:
-                tables[table]['policy_count'] = policy_count.get(table, 0)
-
-            return {
-                'enabled': all_enabled and len(tables) == 5,
-                'database_available': True,
-                'rls_env_enabled': RLS_ENABLED,
-                'strict_mode': RLS_STRICT_MODE,
-                'tables': tables,
-            }
-
-    except Exception as e:
-        logger.error(f'Failed to get RLS status: {e}')
-        return {
-            'enabled': False,
-            'database_available': True,
-            'error': str(e),
-            'tables': {},
-        }
 
 
 def init_rls_config() -> None:
