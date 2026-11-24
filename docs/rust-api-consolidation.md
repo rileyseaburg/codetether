@@ -4435,3 +4435,16 @@ Validation: the PostgreSQL scheduler cancellation case passed for leased and
 running no-ops, late authorization rollback of task/run/workflow changes,
 queued cancellation and replay. Recovery completion and direct-fix timeout
 regressions passed. Strict Clippy passed for all targets.
+
+### Pausing does not block recovery cancellation
+
+Recovery pause checks now apply only to new workflow attachment. Observation,
+attachment replay and cancellation retain all identity, workspace and admission
+checks, but do not require automation to be unpaused. This prevents the pause
+switch from trapping already-admitted work in the cancellation phase.
+
+Validation: the PostgreSQL recovery-cancellation fixture passed with the final
+cancellation executed by a subprocess whose real environment pauses both the
+source issue and PR. It reached cancelled finalization and replayed without a
+second event. The same fixture exercises leased/running no-ops and late
+authorization rollback before cancellation. Strict Clippy passed for all targets.

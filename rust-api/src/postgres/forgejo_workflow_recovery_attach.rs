@@ -180,8 +180,11 @@ fn step(
         || plan.repository != b.repository
         || plan.clone_url != target.clone_url
         || plan.work_branch != pr.branch
-        || super::forgejo_recovery_runtime::paused(b.repository, plan.number)
-        || super::forgejo_recovery_runtime::paused(b.repository, pr.number)
+        // Pause gates new attachment, not observation or cancellation of work
+        // this workflow already owns. Identity and binding checks still apply.
+        || (fresh
+            && (super::forgejo_recovery_runtime::paused(b.repository, plan.number)
+                || super::forgejo_recovery_runtime::paused(b.repository, pr.number)))
     {
         return Err(Error::Forbidden);
     }

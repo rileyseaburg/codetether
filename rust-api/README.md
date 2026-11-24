@@ -10710,3 +10710,7 @@ Workflow cancellation now cancels unclaimed queued recovery tasks and their
 runs atomically with the workflow event. It waits while a run is leased or
 running, and can acknowledge already-terminal task/run pairs without changing
 their results. Active worker termination remains unfinished.
+
+Pausing a PR or source issue blocks new recovery attachment. Existing recovery
+work can still be observed or cancelled while paused; its authorization and
+binding checks remain in force.

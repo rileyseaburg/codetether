@@ -21969,6 +21969,18 @@ fn forgejo_issue_intake_is_authorized_immutable_and_deduplicated() {
 #[ignore = "requires Docker and local postgres:16-alpine image; durable Forgejo creation"]
 fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     use codetether_api::{forgejo::issue_event,github::mention::Mentions,http::{Request,Header},postgres::{forgejo_issue_inbox::{self,Binding},usage,execution_claim::Error}};
+    if let Ok(address)=std::env::var("CT_RECOVERY_CHILD_DB") {
+        let config=usage::Config{endpoint:usage::Endpoint::Tcp(address.parse().unwrap()),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+        let binding=Binding{tenant:"issue-a",repository:"owner/repo",workspace:"issue-workspace",worker:"worker",model:"provider:model"};
+        let clone_url=std::env::var("CT_RECOVERY_CHILD_CLONE").unwrap();
+        let target=codetether_api::postgres::forgejo_issue_plans::Target{address:std::env::var("CT_RECOVERY_CHILD_GATEWAY").unwrap().parse().unwrap(),clone_url:&clone_url,token:"synthetic"};
+        let key=std::env::var("CT_RECOVERY_CHILD_KEY").unwrap();
+        assert_eq!(std::env::var("FORGEJO_AUTOMATION_PAUSED_PRS").unwrap(),"owner/repo#9,owner/repo#7");
+        let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+        let cancelled=codetether_api::postgres::forgejo_workflow_recovery_attach::cancel(&config,&binding,&key,&target,&now,|_|Ok(()),|_|Ok(())).unwrap();
+        assert!(cancelled.advanced);
+        return;
+    }
     let db=Database::start_transport(true);
     let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
     codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
@@ -22571,7 +22583,19 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
                 assert_eq!(c.query("SELECT status FROM tasks WHERE id='workflow-recovery'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
                 assert_eq!(c.query("SELECT status FROM task_runs WHERE id='workflow-recovery-run'",&[]).unwrap().rows,vec![vec![Some("queued".into())]]);
                 assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("10".into())]]);
-                let report=tick_owner().unwrap();assert_eq!(report.advanced,1);assert!(report.deferred.is_empty(),"{:?}",report.deferred);
+                if std::env::var_os("FORGEJO_RECOVERY_PAUSED_CANCEL").is_some() {
+                    let child=Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact","forgejo_task_creation_persists_before_io_and_reuses_uncertain_request","--ignored","--nocapture"])
+                        .env("CT_RECOVERY_CHILD_DB",db.tcp.unwrap().to_string())
+                        .env("CT_RECOVERY_CHILD_GATEWAY",address.to_string())
+                        .env("CT_RECOVERY_CHILD_CLONE",target.clone_url)
+                        .env("CT_RECOVERY_CHILD_KEY",&key)
+                        .env("FORGEJO_AUTOMATION_PAUSED_PRS","owner/repo#9,owner/repo#7")
+                        .output().unwrap();
+                    assert!(child.status.success(),"{}{}",String::from_utf8_lossy(&child.stdout),String::from_utf8_lossy(&child.stderr));
+                } else {
+                    let report=tick_owner().unwrap();assert_eq!(report.advanced,1);assert!(report.deferred.is_empty(),"{:?}",report.deferred);
+                }
                 let replay=recovery_attach::cancel(&config,&binding,&key,&target,&now,|_|Ok(()),|_|Ok(())).unwrap();
                 assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,11);assert!(matches!(replay.snapshot.state.phase(),Phase::Finalize{status:Status::Cancelled,..}));
                 assert_eq!(c.query("SELECT status FROM tasks WHERE id='workflow-recovery'",&[]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
