@@ -4512,3 +4512,29 @@ Validation: four Rust unit tests cover valid requests, claimed-versus-verified
 metadata, unsafe routing, injected authority fields, checklist mismatch and
 duplicates, prompt bounds and both Git object ID lengths.
 Strict Clippy passed for all targets.
+
+### Native remediation creation transport
+
+The native remediation contract now emits the first-party Forgejo creation
+payload, including the exact PR/head, head-derived idempotency key, author
+session claims and finding checklist. `task_creation::Client` can send it to
+its configured repository only. It requires the caller's authorization before
+I/O, does not retry automatically, and reports uncertain responses as unknown.
+The payload omits `provenance_verified`; a syntactically valid claim is not a
+verification result.
+
+The Python route audit found only optional shared ingest-token checking before
+setting the verified flag. There is no independent author/session check in
+that endpoint to port. Native trusted verification and durable admission are
+still required before enabling this transport in the HTTP route.
+
+Creation now checks the encoded JSON size against the local HTTP transport's
+1 MiB limit before authorization or I/O, including escape expansion. Larger
+payloads fail locally rather than being reported as an uncertain remote write.
+This transport limit can be stricter than the remediation parser's character
+limit and remains a cutover compatibility consideration.
+
+Validation: all six Forgejo creation transport tests passed, including exact
+remediation payload replay after an uncertain response, destination mismatch,
+authorization denial, malformed receipts and encoded-size preflight. Strict
+Clippy passed for all targets.

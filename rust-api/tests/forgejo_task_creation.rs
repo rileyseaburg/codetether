@@ -127,3 +127,93 @@ fn malformed_receipts_are_not_success() {
         server.join().unwrap();
     }
 }
+
+fn remediation() -> codetether_api::forgejo::remediation::Request {
+    let Value::Object(fields)=json::parse(r#"{"repository":"owner/repo","pull_request_number":7,"head_sha":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","prompt":"Fix the parser defect","target_agent_name":"worker-1","resume_session_id":"session:1","context_id":"context:1","author_provenance_id":"ctprov_0123456789abcdef","forgejo_author_login":"author","git_signer":"forgejo:author","blocking_findings":1,"nonblocking_findings":0,"finding_ids":["chunk-1-finding-1"]}"#).unwrap() else{panic!()};
+    codetether_api::forgejo::remediation::Request::parse(fields).unwrap()
+}
+#[test]
+fn remediation_preserves_session_and_replays_exact_creation_intent() {
+    let request = remediation();
+    let expected = request.creation_payload();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = Client::new(listener.local_addr().unwrap(), "owner/repo", "synthetic").unwrap();
+    let server = thread::spawn(move || {
+        let mut previous = None;
+        for status in [503, 201] {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket);
+            let incoming = http::read_request(&mut reader).unwrap();
+            assert_eq!(incoming.target, "/api/v1/repos/owner/repo/agent/tasks");
+            assert_eq!(incoming.method, "POST");
+            assert_eq!(
+                json::parse(std::str::from_utf8(&incoming.body).unwrap()).unwrap(),
+                expected
+            );
+            let Value::Object(payload) = &expected else {
+                panic!()
+            };
+            assert_eq!(
+                payload["operation"],
+                Value::String("review-remediation".into())
+            );
+            assert_eq!(payload["issue_index"], 0_u64.into());
+            let Value::Object(meta) = &payload["metadata"] else {
+                panic!()
+            };
+            assert_eq!(meta["resume_session_id"], Value::String("session:1".into()));
+            assert_eq!(meta["preserve_session_workspace"], Value::Bool(true));
+            assert!(!meta.contains_key("provenance_verified"));
+            if let Some(old) = previous {
+                assert_eq!(incoming.body, old);
+            }
+            previous = Some(incoming.body);
+            let body =
+                r#"{"id":81,"html_url":"https://forgejo.example/owner/repo/agent/tasks/81"}"#;
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    assert_eq!(
+        client.create_remediation(&request, || Ok(())),
+        Err(Error::OutcomeUnknown)
+    );
+    assert_eq!(
+        client.create_remediation(&request, || Ok(())).unwrap().id,
+        81
+    );
+    server.join().unwrap();
+}
+#[test]
+fn remediation_rejects_wrong_destination_and_denied_authorization_before_io() {
+    let wrong = Client::new("127.0.0.1:1".parse().unwrap(), "other/repo", "synthetic").unwrap();
+    assert_eq!(
+        wrong.create_remediation(&remediation(), || panic!()),
+        Err(Error::Invalid)
+    );
+    let client = Client::new("127.0.0.1:1".parse().unwrap(), "owner/repo", "synthetic").unwrap();
+    assert_eq!(
+        client.create_remediation(&remediation(), || Err(Error::Forbidden)),
+        Err(Error::Forbidden)
+    );
+}
+
+#[test]
+fn encoded_request_limit_is_rejected_before_authorization_or_io() {
+    let client = Client::new("127.0.0.1:1".parse().unwrap(), "owner/repo", "synthetic").unwrap();
+    // Valid input length, but JSON escaping expands it past the transport limit.
+    let prompt = "\u{1}".repeat(256 * 1024);
+    let mut input = request();
+    input.prompt = &prompt;
+    assert_eq!(
+        client.create(&input, || panic!("oversized request reached authorization")),
+        Err(Error::Invalid)
+    );
+}

@@ -134,6 +134,29 @@ impl Request {
     pub fn idempotency_key(&self) -> String {
         format!("review-remediation:{}", self.head())
     }
+    /// Stable remote creation intent, suitable for persistence before sending.
+    /// Provenance remains a claim until checked by the admission layer.
+    pub fn creation_payload(&self) -> Value {
+        let mut metadata = self.claimed_metadata();
+        metadata.insert("source".into(), Value::String("forgejo-pr-review".into()));
+        metadata.insert("workflow_stage".into(), Value::String("remediate".into()));
+        metadata.insert("preserve_session_workspace".into(), Value::Bool(true));
+        Value::Object(Object::from([
+            (
+                "operation".into(),
+                Value::String("review-remediation".into()),
+            ),
+            ("prompt".into(), Value::String(self.prompt().into())),
+            ("issue_index".into(), 0_u64.into()),
+            ("pull_request_index".into(), self.pull_request().into()),
+            ("head_sha".into(), Value::String(self.head().into())),
+            (
+                "idempotency_key".into(),
+                Value::String(self.idempotency_key()),
+            ),
+            ("metadata".into(), Value::Object(metadata)),
+        ]))
+    }
     /// Claims only. Admission must verify author/session ownership separately.
     pub fn claimed_metadata(&self) -> Object {
         let mut out = Object::new();

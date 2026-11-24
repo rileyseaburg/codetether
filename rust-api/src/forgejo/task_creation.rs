@@ -34,6 +34,7 @@ pub struct Created {
 pub struct Client {
     http: LocalClient,
     path: String,
+    repository: String,
 }
 impl Client {
     /// Only an explicitly configured loopback Forgejo frontend or TLS gateway.
@@ -43,6 +44,7 @@ impl Client {
             .map_err(|_| Error::Invalid)?;
         let (owner, repo) = repository.split_once('/').ok_or(Error::Invalid)?;
         Ok(Self {
+            repository: repository.into(),
             http: LocalClient::new(address, Duration::from_secs(30))
                 .map_err(|_| Error::Invalid)?
                 .with_token(token)
@@ -61,11 +63,34 @@ impl Client {
         request: &Create<'_>,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<Created, Error> {
-        let payload = request.payload()?;
+        self.post(request.payload()?, &mut authorize)
+    }
+    /// Caller must persist this exact payload and verify the author/session
+    /// claims before authorizing creation. This method never verifies provenance.
+    pub fn create_remediation(
+        &self,
+        request: &super::remediation::Request,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Created, Error> {
+        if request.repository() != self.repository {
+            return Err(Error::Invalid);
+        }
+        self.post(request.creation_payload(), authorize)
+    }
+    fn post(
+        &self,
+        payload: Value,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Created, Error> {
+        let encoded = json::encode(&payload);
+        // Match the local HTTP transport limit before any external attempt.
+        if encoded.len() > 1024 * 1024 {
+            return Err(Error::Invalid);
+        }
         authorize()?;
         let response = self
             .http
-            .post_json(&self.path, json::encode(&payload).as_bytes())
+            .post_json(&self.path, encoded.as_bytes())
             .map_err(|_| Error::OutcomeUnknown)?;
         if !matches!(response.status, 200 | 201) {
             return Err(Error::OutcomeUnknown);
