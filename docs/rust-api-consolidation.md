@@ -5728,3 +5728,25 @@ failure: committed deploy/argocd/application.yaml selects
 openai-codex/gpt-6-astra-fast:high, while test_approved_model_pin.py expects
 openai-codex/gpt-5.6-luna-fast:max. Both values were verified in HEAD and are
 unchanged by this removal.
+
+### Retire unused Python worker, workspace and conversation persistence
+
+Removed 21 database helpers and three unused codebase aliases after checking
+application, script, test and internal references. This removes 662 Python
+lines: worker mutation/lookup helpers, workspace deletion/listing/path lookup,
+session and message CRUD/row conversion, and workspace sync metadata setters.
+These operations already belong to the native worker/workspace/conversation
+implementations. No tables, rows or migration files are removed.
+
+Retained worker discovery for legacy routing; workspace upsert/get and the
+upsert_codebase alias for Forgejo dispatch; task upsert/get/list; tenant context
+and lifecycle helpers; and startup/migration handling. Unrelated local migration
+changes are excluded from this retirement commit.
+
+Validation: 84 focused Python regressions pass, including schema startup,
+worker visibility, legacy dispatch and native cancellation forwarding. All 11
+native conversation-record and connected-worker tests pass. A syntax/reference
+check confirms the remaining database module does not reference any removed
+helper or alias. Full application cutover is still incomplete.
+The native PostgreSQL conversation/runtime integration test also passes
+(171.23 seconds), including tenant ownership checks and failure recovery.
