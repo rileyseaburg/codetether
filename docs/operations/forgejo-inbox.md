@@ -95,3 +95,19 @@ setting stops discovery but does not undo committed transfers.
 The retired Python receipt-writing function and delivery-claim module have been
 removed. Recovery tools must use the native API/CLI above; the remaining Python
 inbox module only supports draining already-persisted legacy work.
+
+### Legacy callbacks cancelling native review owners
+
+The temporary Temporal callback bridge now requests native cancellation through
+`POST /v1/agent/forgejo/review-owner/cancel`. Configure the Python worker with
+`CODETETHER_NATIVE_API_URL` (default `http://127.0.0.1:8003`, loopback HTTP only)
+and `CODETETHER_NATIVE_API_TOKEN_FILE` containing a bearer credential authorized
+for the task's tenant and workspace. The bridge reads the credential on each
+attempt and forwards the saved owner ID, PR/head, workspace, tenant and review
+attempt. It does not signal a legacy review workflow or directly change native
+review status in PostgreSQL.
+
+A successful response confirms the database cancellation commit, with separate
+`affected_tasks` and `notifications_delivered` fields. This is not proof that an
+external worker process has stopped. Authorization, stale-attempt and transport
+failures leave the callback unconfirmed; no legacy mutation is used as fallback.

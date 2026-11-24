@@ -722,18 +722,9 @@ async def cancel_task(task_id: str) -> bool:
 
     task = await _codetether_task(task_id)
     if (task.get('metadata') or {}).get('review_owner'):
-        from .config import get_temporal_client
+        from a2a_server.temporal.native_review_control import cancel_review_owner  # noqa: PLC0415
 
-        client = await get_temporal_client()
-        await client.get_workflow_handle(
-            task['metadata']['review_workflow_id']
-        ).signal('cancel')
-        from a2a_server import database
-
-        await database.db_update_task_status(
-            task_id, 'cancelled', error='review_cancel_requested'
-        )
-        return True
+        return await cancel_review_owner(task)
     return await _cancel_codetether_task(task_id)
 
 

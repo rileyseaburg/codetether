@@ -204,6 +204,9 @@ impl<A: Authenticate> Runtime<A> {
             let identity=match self.authentication.authenticate(request) {Ok(i)=>i,Err(e)=>return Some(failure(e))};
             return Some(super::worker_cancellation::handle(request,&identity,&self.database,now,&|task:&crate::execution::AgentTask|self.execution_publisher.publish(task)));
         }
+        if path == super::forgejo_owner_control::PATH {
+            return Some(super::forgejo_owner_control::route(self, request));
+        }
         if path == super::forgejo_recovery_http::PATH {
             return Some(super::forgejo_recovery_http::from_env(self, request));
         }

@@ -15586,7 +15586,12 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
     c.batch("INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('runtime-cancel-run','runtime-cancel-chunk','t1','queued'); INSERT INTO forgejo_review_chunk_admissions(tenant_id,owner_task_id,attempt,chunk_index,task_id,run_id,request) VALUES('t1','runtime-cancel-owner',1,1,'runtime-cancel-chunk','runtime-cancel-run','{}')").unwrap();
     let cancellation=Scope{owner:"runtime-cancel-owner",..scope};
     assert!(matches!(runtime.cancel_forgejo_owner(&cancellation,"w1",1,false,&invalid),Err(Error::Forbidden)));
-    assert_eq!(runtime.cancel_forgejo_owner(&cancellation,"w1",1,false,&credential).unwrap(),(1,false));
+    let mut cancel_request=Request{method:"POST".into(),target:codetether_api::postgres::forgejo_owner_control::PATH.into(),headers:vec![],trailers:vec![],body:br#"{"tenant_id":"t1","owner_task_id":"runtime-cancel-owner","workspace_id":"w1","repository":"owner/repo","pr_number":9,"head_sha":"1234567890123456789012345678901234567890","attempt":1}"#.to_vec()};
+    assert_eq!(codetether_api::postgres::forgejo_owner_control::route(runtime,&cancel_request).status,403);
+    cancel_request.headers.push(Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()});
+    let cancelled=codetether_api::postgres::forgejo_owner_control::route(runtime,&cancel_request);
+    assert_eq!(cancelled.status,200);
+    assert!(std::str::from_utf8(&cancelled.body).unwrap().contains("\"cancellation_committed\":true"));
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id='runtime-cancel-run'",&[]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
     c.batch("DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id='runtime-cancel-owner'; DELETE FROM task_runs WHERE id='runtime-cancel-run'; DELETE FROM tasks WHERE id IN ('runtime-cancel-owner','runtime-cancel-chunk')").unwrap();
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();

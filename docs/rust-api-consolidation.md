@@ -5463,3 +5463,26 @@ Ruff; pre-existing activity-file lint findings remain. Cancellation still needs
 migration: its native-review branch currently targets a legacy Temporal workflow
 and directly marks the task cancelled, which does not establish cancellation of
 a Rust-owned execution. Active-work adoption remains disabled pending that work.
+
+### Route native review cancellation through Rust
+
+Added an authenticated review-owner cancellation route backed by the existing
+`cancel_forgejo_owner` runtime operation. The strict request carries owner, tenant,
+workspace, repository, PR/head and attempt; the runtime checks the actual caller,
+workspace policy, persisted owner and attempt before cancellation. Its response
+separates committed cancellation from notification delivery.
+
+Removed the Python activity branch that signalled a legacy review Temporal
+workflow and directly marked the native owner cancelled. A temporary standard
+library bridge now calls the native route with a reloadable bearer-token file
+and a loopback-only destination. It does not retry through SQL or infer successful
+cancellation from HTTP errors. Python's cancellation helper for legacy execution
+tasks remains to be migrated. Worker process termination acknowledgment remains
+a separate requirement from committing cancellation state.
+
+Validation: two native route tests, 40 Python bridge/activity regression tests,
+and the PostgreSQL TCP runtime integration suite pass. The runtime fixture checks
+rejection without the service credential, success through the authenticated
+route, and cancellation of the admitted child run. Strict native Clippy and
+Ruff for the new bridge/tests pass. These checks do not establish deployed
+credential provisioning or confirmed worker process termination.

@@ -1190,3 +1190,5 @@ pub mod forgejo_legacy_group;
 pub mod forgejo_legacy_scheduler;
 
 pub mod forgejo_legacy_task;
+
+pub mod forgejo_owner_control;
