@@ -103,18 +103,6 @@ async def get_pool():
                 await _init_schema()
                 _initialized = True
 
-            # Initialize task queue for hosted workers
-            try:
-                from .task_queue import TaskQueue, set_task_queue
-
-                task_queue = TaskQueue(_pool)
-                set_task_queue(task_queue)
-                logger.info('✓ Task queue initialized for hosted workers')
-            except ImportError:
-                logger.debug('Task queue module not available')
-            except Exception as e:
-                logger.warning(f'Failed to initialize task queue: {e}')
-
             return _pool
         except ImportError:
             logger.warning(

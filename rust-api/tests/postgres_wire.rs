@@ -3316,7 +3316,13 @@ fn exercise_conversation_runtime(
     let added_queue_user=db.connect().query("INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('test','mcp-queue-test@example.test','unused','t1') ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
     db.connect().batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('mcp-queue-other','mcp-queue-other@example.test','unused','t1')").unwrap();
     db.connect().batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('mcp-queue-own','t1','Owned','Prompt','pending'),('mcp-queue-private','t2','Private','Prompt','pending'); INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,result_summary,created_at) VALUES ('mcp-run-own','mcp-queue-own','t1','test','queued','Owned run',now()),('mcp-run-other-user','mcp-queue-own','t1','mcp-queue-other','queued','Other user secret',now()),('mcp-run-foreign','mcp-queue-private','t2','test','queued','Foreign secret',now()),('mcp-run-mismatch','mcp-queue-private','t1','test','queued','Mismatched tenant secret',now())").unwrap();
+    db.connect().batch(r#"UPDATE task_runs SET model_ref='local:fixture:large',target_agent_name='routing-fixture',required_capabilities='["coding","testing"]',deadline_at='2026-12-01T12:00:00Z' WHERE id='mcp-run-own'"#).unwrap();
     let history=mcp("tools/call",Some("list_task_runs"),r#"{"status":"queued","user_id":"test","limit":100}"#,true,false);assert_eq!(history.status,200);
+    let routing_projection=String::from_utf8(history.body.clone()).unwrap();
+    for expected in ["local:fixture:large","routing-fixture","coding","testing","deadline_at","routing_failed_at","routing_failure_reason"] { assert!(routing_projection.contains(expected),"{routing_projection}"); }
+    let detail=client.get_json("/v1/queue/runs/mcp-run-own").unwrap();assert_eq!(detail.status,200);
+    let detail=String::from_utf8(detail.body).unwrap();
+    for expected in ["local:fixture:large","routing-fixture","coding","testing","deadline_at"] { assert!(detail.contains(expected),"{detail}"); }
     let history=String::from_utf8(history.body).unwrap();assert!(history.contains("mcp-run-own"));assert!(history.contains("Owned run"));assert!(!history.contains("secret"));assert!(!history.contains("notify_email"));
     for args in [r#"{"limit":0}"#,r#"{"limit":101}"#,r#"{"status":"pending"}"#,r#"{"_user_id":"someone-else"}"#,r#"{"tenant_id":"t2"}"#] { assert_eq!(mcp("tools/call",Some("list_task_runs"),args,true,false).status,400); }
     assert_eq!(mcp("tools/call",Some("list_task_runs"),r#"{"user_id":"someone-else"}"#,true,false).status,403);

@@ -5623,3 +5623,23 @@ audit failure, ownership locking, denied/foreign access, limits, stable ordering
 NULL status transitions and deletion. Operational notes are in
 `docs/operations/task-status-audit.md`. This does not mark full application
 cutover complete.
+
+### Retire the Python task queue
+
+Removed the unused Python TaskQueue implementation, its startup singleton, and
+its dataclass/model-string tests (771 Python lines). Native queue admission,
+claims, leases, completion, cancellation and recovery remain the execution
+paths. Existing tasks and task_runs data are retained.
+
+Native queue list/detail projections now include model_ref, target_agent_name,
+required_capabilities, deadline_at, routing_failed_at and routing_failure_reason.
+The runtime regression checks persisted routing fields through authenticated
+MCP listing and REST detail while retaining user/tenant isolation checks.
+Native routing-selection tests cover model normalization. Operational usage is
+in docs/operations/native-queue.md.
+
+Validation: the full native_runtime_over_tcp_rechecks_tenant_ownership test
+passes against disposable PostgreSQL (206.56 seconds), alongside three queue
+unit tests, two routing-selection tests and strict native Clippy. A mocked
+Python pool startup/reuse check passes after removing singleton initialization.
+This does not establish deployed authentication or complete application cutover.
