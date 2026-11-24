@@ -5661,3 +5661,32 @@ Validation: the real, isolated Vault integration test passes, including scoped
 Git token storage and explicit legacy imports. All three native GitHub workspace
 credential tests pass, covering signed exchange, revoked authorization and exact
 workspace/repository enrollment. No production credentials or services were used.
+
+### Retire legacy bridge execution mutations
+
+Removed AgentBridge.update_task_status and AgentBridge.cancel_task after tracing
+all remaining callers: neither is used by the application. Worker execution
+mutations use the native claim, renewal, completion and cancellation routes.
+The bridge still creates tasks for legacy Forgejo dispatch. Its task creation
+upsert retains metadata, including session references supplied by that caller.
+
+Removed task_execution_persistence.py and its second, unscoped task UPDATE.
+After removing the unused status mutators, the only _save_task call constructs
+a new task with no executing worker or session, so that follow-up UPDATE is
+not part of an active creation path. The legacy status-setter test and helper
+SQL-shape test were removed; the task metadata persistence test remains.
+
+The native runtime regression now explicitly verifies that successful lease
+renewal and rejected renewal replay preserve both task/run start timestamps
+and the assigned worker. Its existing checks cover session persistence during
+release and rejection of a session from another workspace. This change does
+not claim that in-flight process cancellation or the application cutover is
+complete.
+
+The unused database status updater and pending-task selector, plus the matching
+bridge selector, were also removed. Existing row conversion and task-listing
+order are retained. The final focused Python run passes all 58 tests covering
+metadata persistence, partial dispatch repair, workflow projections, native
+cancellation forwarding and task ordering. Strict native Clippy passes.
+The full native runtime integration test also passes (202.87 seconds), including
+the new execution-timestamp assertions.

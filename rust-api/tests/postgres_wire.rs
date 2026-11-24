@@ -3918,6 +3918,8 @@ fn exercise_conversation_runtime(
     assert_eq!(client.post_json(renew_path, br#"{"run_id":"wrong"}"#).unwrap().status, 409);
     assert_eq!(client.post_json(renew_path, br#"{"worker_id":"forged"}"#).unwrap().status, 403);
     assert_eq!(client.post_json("/v1/agent/tasks/http-claim-foreign/renew", renewal.as_bytes()).unwrap().status, 403);
+    let execution_start = heartbeat_probe.query("SELECT t.started_at::text,r.started_at::text,t.worker_id FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE r.id=$1", &[Some(&run_id)]).unwrap().rows;
+    assert!(execution_start[0].iter().all(Option::is_some));
     let old_expiry = heartbeat_probe.query("SELECT lease_expires_at::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows;
     heartbeat_probe.batch("CREATE FUNCTION reject_http_renewal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.task_id='http-claim' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_http_renewal AFTER UPDATE ON task_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_http_renewal();").unwrap();
     let uncertain_renewal = client.post_json(renew_path, renewal.as_bytes()).unwrap();
@@ -3929,6 +3931,7 @@ fn exercise_conversation_runtime(
     assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 200);
     assert_eq!(heartbeat_probe.query("SELECT checkpoint_seq::text,checkpoint->>'cursor' FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("1".into()),Some("7".into())]]);
     assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 409);
+    assert_eq!(heartbeat_probe.query("SELECT t.started_at::text,r.started_at::text,t.worker_id FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE r.id=$1", &[Some(&run_id)]).unwrap().rows, execution_start, "renewal and rejected replay preserve execution identity and start timestamps");
     for checkpoint in [r#""checkpoint_seq":2"#, r#""checkpoint":{}"#, r#""checkpoint_seq":0,"checkpoint":{}"#, r#""checkpoint_seq":2147483648,"checkpoint":{}"#, r#""checkpoint_seq":2,"checkpoint":[]"#] {
         let invalid = format!(r#"{{"run_id":"{run_id}",{checkpoint}}}"#);
         assert_eq!(client.post_json(renew_path, invalid.as_bytes()).unwrap().status, 422);

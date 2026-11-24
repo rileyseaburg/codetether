@@ -32,7 +32,6 @@ from typing import Any, Dict, List, Optional, Callable
 
 # Import PostgreSQL database module
 from . import database as db
-from .task_execution_persistence import persist_task_execution
 
 
 logger = logging.getLogger(__name__)
@@ -296,7 +295,7 @@ class AgentBridge:
             if task.session_id:
                 metadata['session_id'] = task.session_id
 
-            saved = await db.db_upsert_task(
+            await db.db_upsert_task(
                 {
                     'id': task.id,
                     # Workspace is the canonical DB column; keep legacy key too.
@@ -321,12 +320,6 @@ class AgentBridge:
                     else None,
                 }
             )
-            if saved and (task.worker_id or task.session_id):
-                await persist_task_execution(
-                    task.id,
-                    worker_id=task.worker_id,
-                    metadata=metadata,
-                )
         except Exception as e:
             logger.error(f'Failed to save task to PostgreSQL: {e}')
 
@@ -834,105 +827,6 @@ class AgentBridge:
         tasks.sort(key=lambda t: (-t.priority, t.created_at))
 
         return tasks
-
-    async def get_next_pending_task(
-        self, codebase_id: str
-    ) -> Optional[AgentTask]:
-        """Get the next pending task for a codebase."""
-        pending = await self.list_tasks(
-            codebase_id=codebase_id, status=AgentTaskStatus.PENDING
-        )
-        return pending[0] if pending else None
-
-    async def update_task_status(
-        self,
-        task_id: str,
-        status: AgentTaskStatus,
-        result: Optional[str] = None,
-        error: Optional[str] = None,
-        session_id: Optional[str] = None,
-        worker_id: Optional[str] = None,
-        model_used: Optional[str] = None,
-    ) -> Optional[AgentTask]:
-        """Update task status.
-
-        Args:
-            task_id: The task ID to update
-            status: New task status
-            result: Optional result data
-            error: Optional error message
-            session_id: Optional agent session ID
-            worker_id: Optional worker ID that executed this task
-            model_used: Optional model that was used (may differ from requested model_ref)
-        """
-        task = self._tasks.get(task_id)
-        if not task:
-            # Task not in memory - try to load from database
-            # (handles tasks created via direct DB writes, e.g., trigger endpoint)
-            task = await self._load_task_from_db(task_id)
-            if not task:
-                return None
-            # Cache it for future updates
-            self._tasks[task_id] = task
-
-        task.status = status
-
-        # Track which worker executed this task
-        if worker_id:
-            task.worker_id = worker_id
-
-        # Idempotency: workers may send multiple RUNNING updates (e.g., once
-        # to claim and later to attach session_id). Preserve the original
-        # started/completed timestamps.
-        if status == AgentTaskStatus.RUNNING:
-            if task.started_at is None:
-                task.started_at = datetime.utcnow()
-        elif status in (
-            AgentTaskStatus.COMPLETED,
-            AgentTaskStatus.FAILED,
-            AgentTaskStatus.CANCELLED,
-        ):
-            if task.completed_at is None:
-                task.completed_at = datetime.utcnow()
-
-        # Allow workers (or the control plane) to attach the active agent
-        # session ID for UI deep-linking and eager message sync.
-        if session_id and session_id != task.session_id:
-            task.session_id = session_id
-
-        if result:
-            task.result = result
-        if error:
-            task.error = error
-
-        # Persist to database
-        await self._save_task(task)
-
-        asyncio.create_task(self._notify_task_update(task))
-
-        return task
-
-    async def cancel_task(self, task_id: str) -> bool:
-        """Cancel a pending task."""
-        task = self._tasks.get(task_id)
-        if not task:
-            return False
-
-        if task.status not in (
-            AgentTaskStatus.PENDING,
-            AgentTaskStatus.ASSIGNED,
-        ):
-            return False
-
-        task.status = AgentTaskStatus.CANCELLED
-        task.completed_at = datetime.utcnow()
-
-        # Persist to database
-        await self._save_task(task)
-
-        asyncio.create_task(self._notify_task_update(task))
-
-        return True
 
     def on_task_update(self, callback: Callable):
         """Register a callback for task updates."""
