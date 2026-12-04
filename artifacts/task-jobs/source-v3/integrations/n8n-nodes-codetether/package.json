@@ -39,7 +39,7 @@
     },
     "devDependencies": {
         "@types/node": "^20.0.0",
-        "n8n-workflow": "^1.0.0",
+        "n8n-workflow": "^1.120.9",
         "typescript": "^5.3.0"
     },
     "peerDependencies": {
