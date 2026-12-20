@@ -19,6 +19,21 @@ pub(super) fn metadata(
         return Err(Error::Invalid);
     }
     let workspace = text(task, "workspace_id")?.ok_or(Error::Forbidden)?;
+    // Verify workspace ownership before registering a newly created worker session.
+    let owns = one(
+        connection,
+        "SELECT jsonb_build_object('id',w.id) FROM workspaces w WHERE w.id=$1 AND w.tenant_id=$2 AND w.worker_id=$3 FOR SHARE OF w",
+        &[Some(workspace), Some(&worker.tenant), Some(&worker.id)],
+    )?;
+    if owns.is_none() {
+        return Err(Error::Forbidden);
+    }
+    let _ = connection
+        .query(
+            "INSERT INTO sessions(id,workspace_id,tenant_id,worker_status,last_activity_at) VALUES($1,$2,$3,'completed',NOW()) ON CONFLICT(id) DO NOTHING",
+            &[Some(session), Some(workspace), Some(&worker.tenant)],
+        )
+        .map_err(|_| Error::Unavailable)?;
     let authorized = one(
         connection,
         "SELECT jsonb_build_object('id',s.id) FROM sessions s JOIN workspaces w ON w.id=s.workspace_id WHERE s.id=$1 AND w.id=$2 AND w.tenant_id=$3 AND (s.tenant_id=$3 OR s.tenant_id IS NULL) AND w.worker_id=$4 FOR SHARE OF s,w",
