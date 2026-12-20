@@ -1,0 +1,18 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(dashboard)/layout,_N_T_/(dashboard)/dashboard/layout,_N_T_/(dashboard)/dashboard/integrations/layout,_N_T_/(dashboard)/dashboard/integrations/github-actions/layout,_N_T_/(dashboard)/dashboard/integrations/github-actions/page,_N_T_/dashboard/integrations/github-actions"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/!KGRhc2hib2FyZCk/dashboard/integrations/github-actions/__PAGE__",
+    "/!KGRhc2hib2FyZCk/dashboard/integrations/github-actions",
+    "/!KGRhc2hib2FyZCk/dashboard/integrations",
+    "/!KGRhc2hib2FyZCk/dashboard",
+    "/!KGRhc2hib2FyZCk",
+    "/_index",
+    "/_head"
+  ]
+}

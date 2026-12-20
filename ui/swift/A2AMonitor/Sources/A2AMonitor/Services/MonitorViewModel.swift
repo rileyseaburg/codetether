@@ -186,6 +186,26 @@ class MonitorViewModel: ObservableObject {
         connect()
     }
 
+    func handleSceneBecameActive(onCommandTab: Bool) {
+        if !onCommandTab {
+            connect(loadMonitorData: true)
+        }
+    }
+
+    func handleSceneEnteredBackground() {
+        stopRefreshTimer()
+    }
+
+    func syncAPNsTokenIfAvailable() async {
+        guard let token = NotificationService.shared.deviceTokenHex, !token.isEmpty else { return }
+        #if DEBUG
+        let sandbox = true
+        #else
+        let sandbox = false
+        #endif
+        await client.registerAPNsDeviceToken(token, bundleId: Bundle.main.bundleIdentifier ?? "com.a2a.monitor", sandbox: sandbox)
+    }
+
     // MARK: - Refresh Timer
 
     private func startRefreshTimer() {

@@ -282,3 +282,6 @@ web/**/*.bak
 
 # Generated validation and build artifacts remain local.
 /artifacts/
+
+# Local CodeTether state, worktrees, diagnostics, and evidence
+.codetether*

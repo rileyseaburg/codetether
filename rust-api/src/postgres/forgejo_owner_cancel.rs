@@ -1,4 +1,4 @@
-//! Cancel admitted review work atomically with its leases and owner attempt.
+//! Cancel queued review work and request acknowledged termination of running chunks.
 use super::{
     Transaction,
     execution_claim::{Error, command, one, rows, text},
@@ -6,6 +6,7 @@ use super::{
     usage::Config,
 };
 use crate::{execution::AgentTask, json::Value, timestamp::Timestamp};
+/// Returned snapshots may still be running: the caller must await their cancellation ACK.
 pub fn cancel(
     config: &Config,
     scope: &Scope<'_>,
@@ -104,6 +105,7 @@ fn cancel_on(
         return Err(Error::Conflict);
     }
     let mut changed = Vec::new();
+    let mut pending = false;
     let mut authorized = Vec::new();
     let date = now.isoformat();
     for entry in journal {
@@ -158,6 +160,14 @@ fn cancel_on(
             }
         }
         if terminal_owner || matches!(text(&task, "status")?, Some("completed" | "failed")) {
+            let running = rows(
+                c,
+                "SELECT to_jsonb(r) FROM task_runs r WHERE task_id=$1 AND status='running' LIMIT 1 FOR UPDATE",
+                &[Some(id)],
+            )?;
+            if !running.is_empty() {
+                return Err(Error::Conflict);
+            }
             authorized.push(task);
             continue;
         }
@@ -186,6 +196,18 @@ fn cancel_on(
         {
             return Err(Error::Conflict);
         }
+        if text(&active[0], "status")? == Some("running") {
+            if text(&task, "status")? != Some("running")
+                || text(&active[0], "lease_owner")?.is_none_or(str::is_empty)
+            {
+                return Err(Error::Conflict);
+            }
+            super::execution_cancellation::request_on(c, &task, &active[0])?;
+            pending = true;
+            changed.push(AgentTask::from_row(&task, now).map_err(|_| Error::Invalid)?);
+            authorized.push(task);
+            continue;
+        }
         c.query("UPDATE task_runs SET status='cancelled',completed_at=$3::timestamptz,updated_at=$3::timestamptz,lease_owner=NULL,lease_expires_at=NULL WHERE id=$1 AND tenant_id=$2 AND status IN ('queued','running','needs_input')",&[Some(run),Some(scope.tenant),Some(&date)]).map_err(|_|Error::Unavailable)?;
         let updated=one(c,"WITH t AS (UPDATE tasks SET status='cancelled',completed_at=COALESCE(completed_at,$3::timestamptz),updated_at=$3::timestamptz WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(t) FROM t",&[Some(id),Some(scope.tenant),Some(&date)])?.ok_or(Error::Conflict)?;
         super::decision_audit::settle_task(c, scope.tenant, id)?;
@@ -204,7 +226,15 @@ fn cancel_on(
     }
     // This fence also prevents fresh chunk admission after keep-owner cancellation.
     c.query("UPDATE tasks SET metadata=metadata || jsonb_build_object('review_chunks_cancelled_attempt',$3::bigint),updated_at=$4::timestamptz WHERE id=$1 AND tenant_id=$2",&[Some(scope.owner),Some(scope.tenant),Some(&attempt.to_string()),Some(&date)]).map_err(|_|Error::Unavailable)?;
+    if pending {
+        c.query("UPDATE tasks SET metadata=metadata || jsonb_build_object('review_chunks_cancel_pending_attempt',$3::bigint) WHERE id=$1 AND tenant_id=$2", &[Some(scope.owner),Some(scope.tenant),Some(&attempt.to_string())]).map_err(|_|Error::Unavailable)?;
+    } else {
+        c.query("UPDATE tasks SET metadata=metadata - 'review_chunks_cancel_pending_attempt' WHERE id=$1 AND tenant_id=$2", &[Some(scope.owner),Some(scope.tenant)]).map_err(|_|Error::Unavailable)?;
+    }
     if !keep_owner {
+        c.query("UPDATE tasks SET metadata=metadata || jsonb_build_object('review_owner_cancel_requested_attempt',$3::bigint) WHERE id=$1 AND tenant_id=$2", &[Some(scope.owner),Some(scope.tenant),Some(&attempt.to_string())]).map_err(|_|Error::Unavailable)?;
+    }
+    if !keep_owner && !pending {
         c.query("UPDATE tasks SET status='cancelled',error='review_cancelled_or_stale',completed_at=COALESCE(completed_at,$3::timestamptz) WHERE id=$1 AND tenant_id=$2",&[Some(scope.owner),Some(scope.tenant),Some(&date)]).map_err(|_|Error::Unavailable)?;
         c.query("UPDATE forgejo_review_decisions SET state='cancelled' WHERE tenant_id=$1 AND owner_task_id=$2 AND attempt=$3::bigint AND state='pending'",&[Some(scope.tenant),Some(scope.owner),Some(&attempt.to_string())]).map_err(|_|Error::Unavailable)?;
     }

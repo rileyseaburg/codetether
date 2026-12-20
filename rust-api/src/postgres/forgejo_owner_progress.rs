@@ -17,6 +17,8 @@ pub enum Progress {
     Staged(String),
     Published(String),
     Cancelled,
+    Cancelling,
+    CancellingChunks,
 }
 pub fn load(
     config: &Config,
@@ -53,6 +55,10 @@ pub fn load(
     )?;
     let progress = if status == "cancelled" {
         Progress::Cancelled
+    } else if meta.get("review_owner_cancel_requested_attempt") == Some(&attempt.into()) {
+        Progress::Cancelling
+    } else if meta.get("review_chunks_cancel_pending_attempt") == Some(&attempt.into()) {
+        Progress::CancellingChunks
     } else if let Some(d) = decision {
         if text(&d, "repository")? != Some(scope.repository)
             || text(&d, "head_sha")? != Some(scope.head)

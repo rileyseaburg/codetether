@@ -3,11 +3,12 @@
     "workerId": "ubuntu-dev-sessions",
     "workspaceId": "ios-e2e-ubuntu-dev",
     "label": "local",
-    "marker": "f72432a77dbd5f69c819ce5c",
+    "marker": "706ce5fa31420e08019ba162",
     "taskIds": [
-      "56c2d8f1-e57a-4d1e-8da3-089acba93481"
+      "becc63bc-993b-4153-9a4b-f1e462de07a7",
+      "bb42b3cb-8377-4b20-a322-9e0273b0030a"
     ],
-    "firstPrompt": "Remember this exact code for this conversation: f72432a77dbd5f69c819ce5c. Reply READY. Do not use tools or read files.",
-    "contextId": "ios-5395d9f1-54bc-4ad7-b214-7f0d26dac31d"
+    "firstPrompt": "Remember this exact code for this conversation: 706ce5fa31420e08019ba162. Reply READY. Do not use tools or read files.",
+    "contextId": "ios-40f9b303-8e90-4f25-8cbe-ad387e91b339"
   }
 ]

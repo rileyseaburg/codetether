@@ -1,9 +1,31 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
 
-/// A2A Agent Monitor - Liquid Glass UI
-/// A modern, fluid SwiftUI interface for monitoring A2A agent conversations
+final class A2AAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        NotificationService.shared.updateDeviceToken(deviceToken)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        NotificationService.shared.didFailToRegisterForRemoteNotifications(error)
+    }
+}
+#endif
+
+/// A2A Agent Monitor
+/// A modern, WCAG-accessible SwiftUI interface for monitoring and steering A2A agents
 @main
 struct A2AMonitorApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(A2AAppDelegate.self) private var appDelegate
+    #endif
     @StateObject private var viewModel = MonitorViewModel()
     @StateObject private var authService = AuthService()
     @AppStorage("hasSeenOnboarding") private var hasSeenOnboarding = false
@@ -67,6 +89,7 @@ struct RootView: View {
 struct ContentView: View {
     @EnvironmentObject var viewModel: MonitorViewModel
     @EnvironmentObject var authService: AuthService
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: Tab = .command
 
     enum Tab: String, CaseIterable {
@@ -131,10 +154,33 @@ struct ContentView: View {
                 viewModel.disconnect()
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                NotificationService.shared.clearBadge()
+                Task {
+                    await authService.refreshIfNeededOnForeground()
+                    viewModel.handleSceneBecameActive(onCommandTab: selectedTab == .command)
+                    await viewModel.workSessionController.refresh()
+                    await viewModel.workSessionController.reconcileActiveSessions()
+                    await viewModel.syncAPNsTokenIfAvailable()
+                }
+            case .background:
+                viewModel.handleSceneEnteredBackground()
+            case .inactive:
+                break
+            @unknown default:
+                break
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .apnsDeviceTokenUpdated)) { _ in
+            Task { await viewModel.syncAPNsTokenIfAvailable() }
+        }
         .onAppear {
             // Connect auth service to viewModel's client
             viewModel.setAuthService(authService)
             viewModel.connect(loadMonitorData: false)
+            Task { await viewModel.syncAPNsTokenIfAvailable() }
 
             #if os(iOS)
             // Configure tab bar appearance for iOS

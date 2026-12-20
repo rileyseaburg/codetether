@@ -64,7 +64,14 @@
                 "decisions:read",
                 "voice:delete",
                 "email:admin",
-                "analytics:admin"
+                "analytics:admin",
+                "boards:read",
+                "boards:write",
+                "boards:delete",
+                "tickets:read",
+                "tickets:write",
+                "tickets:claim",
+                "tickets:delete"
             ]
         },
         "a2a-admin": {
@@ -87,7 +94,11 @@
                 "voice:read",
                 "voice:write",
                 "mcp:read",
-                "mcp:write"
+                "mcp:write",
+                "boards:read",
+                "tickets:read",
+                "tickets:write",
+                "tickets:claim"
             ]
         },
         "executive-vp": {
@@ -149,7 +160,14 @@
                 "decisions:read",
                 "mcp:read",
                 "mcp:write",
-                "email:read"
+                "email:read",
+                "boards:read",
+                "boards:write",
+                "boards:delete",
+                "tickets:read",
+                "tickets:write",
+                "tickets:claim",
+                "tickets:delete"
             ]
         },
         "editor": {
@@ -183,7 +201,13 @@
                 "proactive:write",
                 "decisions:read",
                 "mcp:read",
-                "mcp:write"
+                "mcp:write",
+                "boards:read",
+                "boards:write",
+                "tickets:read",
+                "tickets:write",
+                "tickets:claim",
+                "tickets:delete"
             ]
         },
         "viewer": {
@@ -203,7 +227,9 @@
                 "ralph:read",
                 "proactive:read",
                 "decisions:read",
-                "mcp:read"
+                "mcp:read",
+                "boards:read",
+                "tickets:read"
             ]
         }
     },

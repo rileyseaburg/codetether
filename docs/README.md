@@ -72,3 +72,6 @@ pip install -r ../../requirements-docs.txt
 ## Operations
 
 - [Marketing-site GitOps image promotion](marketing-gitops-promotion.md)
+- [Agent Work Board canary runbook](operations/agent-work-board.md)
+- [Agent Work Board ADR](adr/0001-agent-work-board-and-forgejo-integration.md)
+- [Agent Work Board TRD](trd/agent-work-board-forgejo.md)

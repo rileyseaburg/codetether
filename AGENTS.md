@@ -1,222 +1,184 @@
----
+# CodeTether Repository Instructions
 
-## CodeTether Avatar Pipeline
+CodeTether is an agent control plane: API, durable task routing, workers,
+authorization, dashboard, and MCP/A2A integrations. This file governs this
+repository, not every application that its workers operate on.
 
-Proprietary AI avatar system targeting Synthesia-quality talking-head video from audio input. Runs on **spike2** (`192.168.50.119`), RTX 2080 SUPER 8GB.
+## Working agreement
 
-### Architecture
+- Follow the user's current scope and priority. A correction changes the relevant
+  requirement; it does not discard unfinished deliverables or grant new access.
+- Work directly. Do not spawn subagents, swarms, or parallel coding agents unless
+  the user explicitly authorizes them. Existing service workers are a separate
+  operational system, not permission to delegate the current task.
+- Prefer native tools, installed CLIs, and established repository entrypoints.
+  Do not create ad-hoc shell, Python, JavaScript, or TetherScript helper scripts.
+  Do not evade a denied command by wrapping it or changing interpreters.
+- Inspect applicable `AGENTS.md` and `AGENTS.override.md` files before editing.
+  Read designated source files directly; do not substitute chat history for them.
+  Honor any restriction on memory or prior-session access.
+- Preserve existing staged, unstaged, and untracked work. Never reset, clean,
+  stash, delete evidence, or overwrite another change merely to obtain a clean run.
+- Make the smallest cohesive change. Keep transport, authorization, domain logic,
+  and persistence responsibilities separate; follow the owning module's limits.
+- Track every requested deliverable and its evidence. Do not create or change
+  session goals or budgets without the user's explicit request.
 
-```
-TTS Audio → LatentSync (lip-sync @ 512×512) → LivePortrait (reenact @ 1080×1080) → FFmpeg (1920×1080) → YouTube
-```
+## Repository map and sources of truth
 
-### Current Status
+| Area | Owner and entrypoint |
+| --- | --- |
+| Native control-plane API | `rust-api/`, its own `Cargo.toml` and [setup guide](rust-api/README.md) |
+| Agent/worker runtime | `codetether-agent/` Git submodule; read its [instructions](codetether-agent/AGENTS.md) |
+| Legacy server and orchestration | `a2a_server/`; inspect deployed revision before changing compatibility behavior |
+| Dashboard, public web, auth routes | `web/`; [setup and validation](web/README.md), `web/package.json` |
+| Authorization policy | `policies/`, role/permission data in `policies/data.json` |
+| Deployment | `chart/a2a-server/`, `deploy/argocd/`, `deploy/local-workers/` |
+| Protocol definitions | `specification/grpc/` and its Buf configuration |
+| Documentation | [Documentation ownership](docs/README.md) and linked operational guides |
+| Submodule locations/remotes | `.gitmodules`; inspect each repository independently |
 
-| Component | Status | Notes |
-|-----------|--------|-------|
-| LatentSync 1.6 | **WORKING** (static photo) | ByteDance, Apache 2.0, 512×512, ~1.9GB VRAM w/ CPU offload |
-| LivePortrait | **WORKING** | Kuaishou, 1080×1080, video-driven reenactment |
-| TTS (Qwen3-TTS) | **RUNNING** | `qwen-tts-api.service`, port 8000, voice_id `960f89fc` |
-| YouTube Upload | **WORKING** | `POST http://localhost:8000/youtube/upload` |
-| Motion-video input | **BLOCKED** | Face detector crashes on head turns — **one patch needed** |
+There are **two separate Rust workspaces**. For control-plane commands use
+`--manifest-path rust-api/Cargo.toml` from this root. For agent commands work in
+`codetether-agent/` and obey its separate build restrictions. Do not assume the
+monorepo root is a Cargo workspace or that all Rust code lives in the submodule.
 
-### The One Bug (BLOCKER)
+### Migration is not deployment
 
-**File:** `/root/LatentSync/latentsync/utils/image_processor.py` → `affine_transform()`
-**Problem:** `raise RuntimeError("Face not detected")` when InsightFace can't find a face (e.g., head turns in motion video)
-**Fix:** Cache the last successful face detection result and reuse it when detection fails, instead of crashing.
-**Impact:** This is the ONLY thing preventing motion-video-based avatars from working end-to-end.
+The native API is standard-library-only, with its own startup, migrations,
+identity configuration, and loopback transport constraints. Local development
+uses it, but this does not establish that a deployed endpoint has cut over.
+Legacy Python services and Temporal workflows may still own live operations.
 
-### Key Files on spike2
+Before changing a live system, identify its actual image/commit, entrypoint,
+database, API routes, worker version, and configured routing. Do not deploy the
+current dirty tree, replace a whole runtime to add one endpoint, or assume that
+a route present in source is available in production.
 
-| File | Purpose |
-|------|---------|
-| `/root/LatentSync/` | Core lip-sync engine (installed, deps working, checkpoints present) |
-| `/root/LatentSync/scripts/inference_lowvram.py` | Custom low-VRAM inference with CPU offloading, VAE slicing/tiling |
-| `/root/LatentSync/latentsync/utils/image_processor.py` | Contains the face detector bug to fix |
-| `/root/LatentSync/latentsync/pipelines/lipsync_pipeline.py` | Main pipeline (477 lines, audited) |
-| `/root/LivePortrait/` | Photorealistic 2D portrait reenactment |
-| `/root/qwen-tts-api/youtube_publisher.py` | YouTube OAuth upload (~11.6KB) |
-| `/root/MuseTalk/data/video/riley.png` | Riley selfie (1080×1080) |
-| `/tmp/lam_demo_audio.wav` | TTS audio (41.2s, 24kHz mono) |
-| `/root/duix_avatar_data/face2face/riley_model_hd2.mp4` | Real Riley motion video (45s) — target driving video |
+## Development, builds, and ports
 
-### Checkpoints
+Read the current root `makefile` and the owning package configuration before
+running a target. Some targets build, migrate, start workers, or publish artifacts;
+their names alone are not evidence of their side effects.
 
-- `checkpoints/latentsync_unet.pt` — 4.8GB UNet (AnimateDiff-based, 13-channel input)
-- `checkpoints/whisper/tiny.pt` — Whisper audio encoder
-- `checkpoints/auxiliary/` — InsightFace buffalo_l (auto-downloaded)
+| Root command | Intended use; check prerequisites first |
+| --- | --- |
+| `make dev` | Prepare local PostgreSQL if needed, then start the native API and web UI |
+| `make dev-web` | Start only the web UI against its configured backend |
+| `make dev-with-worker` | Start the development API/UI and an existing agent binary |
+| `make run PORT=8003` | Build and run only the native API on the selected loopback port |
+| `make dev-migrate` | Apply the native migration plan to the configured database |
 
-### Environments
+- Run only commands authorized for the task. Request missing authorization once;
+  retain it and any later constraints rather than repeatedly asking to proceed.
+- Do not stop or restart the user's existing services, watchers, or compilers to
+  free ports. Inspect listeners and choose supported isolated ports/state paths.
+- Use the printed development URL. Web port, TLS certificate, Keycloak redirect
+  URI, and Web Origin must agree; a redirect registered for one port covers no other.
+- Inspect both primary and overriding environment files without exposing secrets.
+  A development checkout does not prove that its database is a development DB.
+- `make be`, `make fe`, and `make be-release` are application-specific workflows,
+  not root CodeTether commands. In a worker's target repository, read that repo's
+  instructions and Makefile; preserve existing development services there too.
 
-| Env | Python | Torch | Used By |
-|-----|--------|-------|---------|
-| `latentsync-env` | 3.10 | 2.5.1+cu121 | LatentSync |
-| `lam-env` | 3.10 | 2.3.0+cu121 | LivePortrait |
+## Behavior and validation
 
-### Inference Command
+- Define the actor, outcome, boundaries, failures, and end-to-end acceptance
+  scenarios before implementation. Persist independently verifiable work items.
+- For software changes, observe a relevant failing test, implement the smallest
+  fix, and rerun the focused checks. Record inability to run a test explicitly;
+  do not replace missing system evidence with a mocked success claim.
+- For documentation/configuration, use proportionate static checks and verify
+  referenced paths and commands. Do not launch a full stack for a prose-only edit.
+- Native API tests use its own manifest and `--locked --offline`, for example
+  `cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test routing`.
+  See the [API checks](rust-api/README.md#checks) for suite dependencies and scope.
+- Rego checks use `opa test policies/ -v`. Inspect Makefile policy wrappers before
+  invoking them; never copy historical test counts or assume they are Rust-only.
+- Web uses npm in `web/`. Select relevant commands from `web/package.json` and
+  [web validation](web/README.md#validation); do not hand-edit its generated API
+  client under `web/src/lib/api/generated/`.
+- A green build does not establish correct business behavior. Readiness, worker
+  registration, task execution, publication, and user-visible success are distinct.
 
-```bash
-# LatentSync (low-VRAM)
-conda activate latentsync-env
-cd /root/LatentSync
-python scripts/inference_lowvram.py \
-  --unet_config_path configs/unet/stage2_512.yaml \
-  --inference_ckpt_path checkpoints/latentsync_unet.pt \
-  --inference_steps 20 --guidance_scale 1.5 \
-  --video_path <input_video> \
-  --audio_path <audio> \
-  --video_out_path <output>
+## Identity, policy, and data
 
-# LivePortrait
-conda activate lam-env
-cd /root/LivePortrait
-python inference.py -s riley.png -d <driving_video> -o <output_dir>
-```
+- Keycloak authenticates users/clients; SPIFFE authenticates workloads; OPA makes
+  authorization decisions. Preserve tenant/workspace scoping at every boundary.
+- Read `policies/data.json` and the relevant Rego rules for permissions, rather
+  than assuming a role name grants every operation. Preserve fail-closed behavior.
+- Use the configured secret manager or approved credential files. Never hardcode,
+  print, commit, or put credentials in process arguments, reports, or artifacts.
+  Do not search the filesystem for tokens or initiate an unnecessary login.
+- Worker names, task metadata, and body IDs are routing inputs, not identity proof.
+  Use the owning authenticated interface; do not impersonate another workload.
+- Inspect schema and migration provenance together. A ledger row, especially a
+  baseline entry, is not proof that the expected table or constraint exists.
+- Use the owning migration/administrative workflow. Do not rewrite ledgers, task
+  states, leases, or audit rows to make a broken workflow appear successful.
+- Before a production mutation, identify the owner, exact target, authorization,
+  preconditions, idempotency, recovery behavior, and observable success evidence.
+  After an uncertain outcome, read back state before retrying.
 
-### Published YouTube Videos
+## Forgejo and worker operations
 
-| # | URL | Result |
-|---|-----|--------|
-| v6 | `https://www.youtube.com/watch?v=-nsQUCNPIZM` | LatentSync+LivePortrait static photo — **REJECTED** ("so 2014") |
-| v7 | Not yet | Blocked by face detector crash on motion video |
+Start with [durable intake/recovery](docs/operations/forgejo-inbox.md),
+[native queue behavior](docs/operations/native-queue.md), and the
+[legacy Temporal runbook](docs/operations/forgejo-temporal-orchestration.md).
 
-### Next Steps
+- Use the installed Forgejo CLI where it supports the operation. Inspect its help
+  and the API contract; report missing capabilities rather than inventing commands.
+- Correlate repository/issue, native Forgejo task, execution task/run, workflow,
+  worker, and timestamps. Distinguish queued, claimed, started, and terminal states.
+- Trace a generic failure comment to its actual runtime diagnostic. A preparation
+  timeout does not prove a clone crash; an active registry row does not prove a
+  recent heartbeat. Report requested/resolved model IDs when diagnosing providers.
+- Confirm the exact service and registered worker name before restarting. A
+  general worker, Forgejo worker, and chat backend are not interchangeable.
+- Check API compatibility, credential loading, port ownership, and repository
+  hooks before releasing a backlog. Observe a bounded real task before scaling.
+- Retain supported cancellation/retry controls and audit history. Do not blanket
+  requeue failed work, bypass ownership checks, or start competing consumers.
+- For "all issues," enumerate every page and retain total/unique counts and scope.
+  Group duplicates only with evidence, preserving each issue's identity. An agent
+  task marked completed or a duplicate label is not proof the underlying defect
+  was fixed. Close issues only against verified resolution or explicit user policy.
 
-1. **Patch `affine_transform()`** — cache last good face crop, skip crash on detection failure
-2. **Re-run LatentSync** with `riley_model_hd2.mp4` (45s motion video) as input
-3. **Chain through LivePortrait** → FFmpeg composite → YouTube upload
-4. **Deliver YouTube URL** (only accepted deliverable)
+## Git, cache gates, and releases
 
-### SSH Access
+- Inspect the current diff, upstream, and outgoing commits. Stage/commit only the
+  intended files; do not publish someone else's unpushed commits incidentally.
+- Use CodeTether-managed worktree isolation when needed. Managed worktrees belong
+  under `<workspace-root>/.codetether-worktrees/`; do not run `git worktree add`
+  directly or use temporary/sibling directories to evade that policy.
+- Keep repository-owned pre-commit, post-commit, and pre-push hooks intact. Never
+  disable them, fake readiness receipts, or weaken cache checks to force a push.
+- A hook may queue cache preparation and verify remote manifests without compiling
+  a missing release binary. Read its implementation and actual result. A queued job
+  or successful development build is not proof of an uploaded release cache.
+- If an authorized build/publication is needed, use the owning repository's target
+  and wait for its evidence before retrying the normal push. Protect running dev
+  services and keep release artifacts tied to the exact source revision.
+- Determine release/tag triggers and asset names from the current workflows in
+  `.forgejo/workflows/`, `.github/workflows/`, and the agent submodule's workflows.
+  Do not reuse obsolete `release-agent` targets, platform matrices, or version pins.
+- Verify artifact checksums and binary versions before changing a service. Report
+  the deployed image/commit and smoke-test result; a source change is not a rollout.
 
-```bash
-ssh -o BatchMode=yes root@192.168.50.119 'bash --norc --noprofile -c "COMMAND"'
-```
+## Evidence and reporting
 
-### GPU State
+Label verification as **not-run**, **static/local**, **mocked local**,
+**focused CI-like**, **live deployment/Argo**, or **real platform upload**.
+Name the level with any claim of passing checks, validation, or deployment.
 
-RTX 2080 SUPER: ~4.1GB used / ~3.9GB free (TTS service running). LatentSync needs ~1.9GB with CPU offload — fits alongside TTS.
+Report each deliverable as proven, pending, blocked, or not-run. Include exact
+commands, exit status, relevant paths/IDs, and validation limits. Separate facts,
+hypotheses, and confirmed causes; do not attribute every failure to the model.
+Live proof needs the relevant namespace, app/job/pod or service, image/commit,
+health/result, and URL/ID where applicable. Do not demand post-merge deployment
+proof for a review-only request. Preserve evidence, including failures.
 
----
-
-## OPA Policy Engine
-
-The project uses **Open Policy Agent (OPA)** as a centralized authorization engine across both the Python A2A server and the Rust CodeTether agent.
-
-### Key Files
-
-| Layer | File | Purpose |
-|-------|------|---------|
-| Rego policies | `policies/authz.rego` | RBAC permission checks |
-| Rego policies | `policies/api_keys.rego` | API key scope enforcement |
-| Rego policies | `policies/tenants.rego` | Tenant isolation |
-| Static data | `policies/data.json` | Role→permission mappings |
-| Python client | `a2a_server/policy.py` | OPA HTTP client + `require_permission()` dependency |
-| Python middleware | `a2a_server/policy_middleware.py` | Centralized auth middleware (~160 route rules) |
-| Rust client | `codetether-agent/src/server/policy.rs` | OPA HTTP client + local eval fallback |
-| Rust middleware | `codetether-agent/src/server/mod.rs` | `POLICY_ROUTES` + `policy_middleware()` |
-| Helm | `chart/a2a-server/templates/opa-configmap.yaml` | OPA sidecar ConfigMap |
-
-### Testing
-
-```bash
-# Run all policy tests (Rego + Python + Rust)
-make policy-test
-
-# Individual test suites
-opa test policies/ -v                    # 41 Rego tests
-python -m pytest tests/test_policy.py     # 23 Python tests
-python -m pytest tests/test_policy_middleware.py  # 83 middleware tests
-cargo test policy                         # 9 Rust tests
-```
-
-### RBAC Roles
-
-`admin` > `a2a-admin` > `operator` > `editor` > `viewer`
-
-Permissions follow `resource:action` format (e.g., `task:read`, `agent:admin`). See `policies/data.json` for the full mapping.
-
----
-
-## CodeTether Releases
-
-CodeTether binaries are automatically built and published to **GitHub Releases** when you create a tag matching `agent-v*` or `v*`.
-
-### Release Process
-
-**Automatic (GitHub Actions):**
-```bash
-# Trigger a release from the current version in package.json
-make release-agent
-
-# Or manually create and push a tag
-git tag agent-v1.1.25
-git push origin agent-v1.1.25
-```
-
-The GitHub Actions workflow (`.github/workflows/release-agent.yml`) will:
-1. Build binaries for all 11 platforms (Linux, macOS, Windows - x64/ARM64/baseline/musl)
-2. Package them as `.tar.gz` (Unix) or `.zip` (Windows)
-3. Create a GitHub Release with all binaries attached
-
-**Manual (Local Build):**
-```bash
-# Build locally and upload to GitHub release (requires gh CLI)
-make release-agent-local
-```
-
-### Available Platforms
-
-| Platform | File | Notes |
-|----------|------|-------|
-| Linux x64 | `agent-vX.X.X-linux-x64.tar.gz` | Standard glibc build |
-| Linux x64 (baseline) | `agent-vX.X.X-linux-x64-baseline.tar.gz` | For older CPUs without AVX2 |
-| Linux x64 (musl) | `agent-vX.X.X-linux-x64-musl.tar.gz` | For Alpine Linux |
-| Linux ARM64 | `agent-vX.X.X-linux-arm64.tar.gz` | ARM64 glibc |
-| Linux ARM64 (musl) | `agent-vX.X.X-linux-arm64-musl.tar.gz` | ARM64 musl |
-| macOS x64 | `agent-vX.X.X-darwin-x64.tar.gz` | Intel Macs |
-| macOS x64 (baseline) | `agent-vX.X.X-darwin-x64-baseline.tar.gz` | Intel Macs without AVX2 |
-| macOS ARM64 | `agent-vX.X.X-darwin-arm64.tar.gz` | Apple Silicon |
-| Windows x64 | `agent-vX.X.X-windows-x64.zip` | Standard build |
-| Windows x64 (baseline) | `agent-vX.X.X-windows-x64-baseline.zip` | For older CPUs |
-
-### Installation for End Users
-
-**Linux/macOS (Bash):**
-```bash
-curl -fsSL https://raw.githubusercontent.com/rileyseaburg/A2A-Server-MCP/main/scripts/install-agent.sh | bash
-```
-
-**Windows (PowerShell):**
-```powershell
-Invoke-Expression (Invoke-WebRequest -Uri "https://raw.githubusercontent.com/rileyseaburg/A2A-Server-MCP/main/scripts/install-agent.ps1" -UseBasicParsing).Content
-```
-
-**Manual download:**
-1. Go to [GitHub Releases](https://github.com/rileyseaburg/A2A-Server-MCP/releases)
-2. Download the appropriate binary for your platform
-3. Extract and place in your PATH
-
-### Release File Locations
-
-- **Workflow:** `.github/workflows/release-agent.yml`
-- **Install Scripts:**
-  - `scripts/install-agent.sh` (Linux/macOS)
-  - `scripts/install-agent.ps1` (Windows)
-- **Makefile Targets:**
-  - `build-agent` - Build local binaries
-  - `release-agent` - Trigger GitHub Actions release
-  - `release-agent-local` - Build and upload locally
-
-## Repository Structure
-
-This is a monorepo. `codetether-agent/` is a git submodule with its own `Cargo.toml`.
-
-- **Rust project root:** `codetether-agent/` (run all cargo commands from here)
-- **Python MCP server:** `a2a_server/`
-- **React dashboard:** `web/`
-- **Proto definitions:** `specification/grpc/`
-- **Buf config:** `specification/grpc/buf.gen.yaml`
-
-When working in a git worktree, `cd codetether-agent/` before running `cargo check`, `cargo clippy`, `cargo test`, or `cargo build`. The worktree root is `A2A-Server-MCP/`, not the crate root.
+Keep incident-specific IPs, running versions, GPU occupancy, one-off task plans,
+and historical avatar/upload notes out of this file. Store dated operational
+evidence in the relevant runbook or artifact instead of presenting it as current
+repository-wide instructions.

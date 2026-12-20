@@ -78,3 +78,6 @@ pub mod legacy_recovery;
 pub mod legacy_inbox;
 
 pub mod legacy_task;
+pub mod board_correlation;
+pub mod board_projection;
+pub mod board_outbound;

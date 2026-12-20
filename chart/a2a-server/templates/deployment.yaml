@@ -100,6 +100,10 @@ spec:
             {{- end }}
           env:
             {{- include "a2a-server.nativeIdentityEnv" $ | nindent 12 }}
+            {{- if .Values.boards }}
+            - name: CODETETHER_BOARDS_ENABLED
+              value: {{ .Values.boards.enabled | default false | quote }}
+            {{- end }}
             {{- if .Values.opa.enabled }}
             - name: OPA_URL
               value: "http://localhost:8181"
@@ -366,6 +370,10 @@ spec:
             {{- end }}
           env:
             {{- include "a2a-server.nativeIdentityEnv" $ | nindent 12 }}
+            {{- if .Values.boards }}
+            - name: CODETETHER_BOARDS_ENABLED
+              value: {{ .Values.boards.enabled | default false | quote }}
+            {{- end }}
             {{- if .Values.opa.enabled }}
             - name: OPA_URL
               value: "http://localhost:8181"
@@ -628,6 +636,10 @@ spec:
             {{- end }}
           env:
             {{- include "a2a-server.nativeIdentityEnv" $ | nindent 12 }}
+            {{- if $.Values.boards }}
+            - name: CODETETHER_BOARDS_ENABLED
+              value: {{ $.Values.boards.enabled | default false | quote }}
+            {{- end }}
             {{- if $.Values.opa.enabled }}
             - name: OPA_URL
               value: "http://localhost:8181"

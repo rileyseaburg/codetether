@@ -107,10 +107,21 @@ attempt and forwards the saved owner ID, PR/head, workspace, tenant and review
 attempt. It does not signal a legacy review workflow or directly change native
 review status in PostgreSQL.
 
-A successful response confirms the database cancellation commit, with separate
-`affected_tasks` and `notifications_delivered` fields. This is not proof that an
-external worker process has stopped. Authorization, stale-attempt and transport
-failures leave the callback unconfirmed; no legacy mutation is used as fallback.
+HTTP 202 means cancellation is requested but a running chunk has not yet
+acknowledged termination. Its task and lease stay running; the response has
+`cancellation_committed: false`. Queued chunks are cancelled immediately. The
+owner remains nonterminal, with a durable cancellation marker that blocks new
+review publication and resumes cancellation after a restart. Repeating the
+request reuses the execution-generation cancellation intent.
+
+After all running chunks acknowledge (or report terminal completion), retrying
+returns HTTP 200 with `cancellation_committed: true`. The existing
+`affected_tasks` and `notifications_delivered` fields remain unchanged. The
+Temporal bridge retries 202 responses instead of accepting them as completion.
+Workers remain responsible for stopping their execution before acknowledging;
+the server cannot independently prove remote process termination. Authorization,
+stale-attempt and transport failures leave the callback unconfirmed; no legacy
+mutation is used as fallback.
 
 Legacy execution-task callbacks now use
 `POST /v1/agent/forgejo/legacy-task/cancel` with the same native API URL and token

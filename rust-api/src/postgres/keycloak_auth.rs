@@ -126,24 +126,39 @@ impl KeycloakAuthentication {
             .map_err(|_| AccessError::Unavailable)?
             .as_secs();
         let now = i64::try_from(now).map_err(|_| AccessError::Unavailable)?;
-        let token = self.issuer.verify(compact, now).map_err(|e| match e {
-            keycloak_verify::Error::KeysExpired
-            | keycloak_verify::Error::KeysUnavailable
-            | keycloak_verify::Error::Configuration => AccessError::Unavailable,
-            _ => AccessError::Unauthenticated,
+        let token = self.issuer.verify(compact, now).map_err(|e| {
+            eprintln!("auth_reject: keycloak_verify={e:?}");
+            match e {
+                keycloak_verify::Error::KeysExpired
+                | keycloak_verify::Error::KeysUnavailable
+                | keycloak_verify::Error::Configuration => AccessError::Unavailable,
+                _ => AccessError::Unauthenticated,
+            }
         })?;
         let claims = token.claims();
         let roles = match claims.get("realm_access") {
             None | Some(Value::Null) => Value::Array(vec![]),
-            Some(Value::Object(realm)) => string_list(realm.get("roles"))?,
-            _ => return Err(AccessError::Unauthenticated),
+            Some(Value::Object(realm)) => match string_list(realm.get("roles")) {
+                Ok(roles) => roles,
+                Err(error) => {
+                    eprintln!("auth_reject: keycloak_claim=realm_access_roles");
+                    return Err(error);
+                }
+            },
+            _ => {
+                eprintln!("auth_reject: keycloak_claim=realm_access");
+                return Err(AccessError::Unauthenticated);
+            }
         };
         let scope = optional_text(claims, "scope", 32768)?;
         let scopes: Vec<_> = scope
             .split_ascii_whitespace()
             .map(|s| Value::String(s.into()))
             .collect();
-        let scopes = string_list(Some(&Value::Array(scopes)))?;
+        let scopes = string_list(Some(&Value::Array(scopes))).map_err(|error| {
+            eprintln!("auth_reject: keycloak_claim=scope");
+            error
+        })?;
         let mut context = Object::from([
             ("user_id".into(), Value::String(token.subject().into())),
             ("realm_name".into(), Value::String(token.realm().into())),
@@ -163,10 +178,19 @@ impl KeycloakAuthentication {
         }
         context.insert("email_verified".into(), Value::Bool(claims.get("email_verified") == Some(&Value::Bool(true))));
         context.insert("tenant_id".into(), self.tenant(token.realm())?);
-        let Some(Value::Number(expires))=claims.get("exp")else{return Err(AccessError::Unauthenticated)};
-        let expires_at=expires.as_str().parse::<u64>().map_err(|_|AccessError::Unauthenticated)?;
+        let Some(Value::Number(expires))=claims.get("exp")else{
+            eprintln!("auth_reject: keycloak_claim=exp");
+            return Err(AccessError::Unauthenticated)
+        };
+        let expires_at=expires.as_str().parse::<u64>().map_err(|_|{
+            eprintln!("auth_reject: keycloak_claim=exp");
+            AccessError::Unauthenticated
+        })?;
         let user=AuthenticatedUser { context,database:self.database.clone(),token_digest:super::keycloak_revocations::digest(compact),expires_at };
-        user.verify()?;
+        user.verify().map_err(|error| {
+            eprintln!("auth_reject: keycloak_claim=user_verify");
+            error
+        })?;
         Ok(user)
     }
 }
@@ -174,7 +198,10 @@ fn optional_text<'a>(claims: &'a Object, key: &str, limit: usize) -> Result<&'a 
     match claims.get(key) {
         None | Some(Value::Null) => Ok(""),
         Some(Value::String(s)) if s.len() <= limit && !s.chars().any(char::is_control) => Ok(s),
-        _ => Err(AccessError::Unauthenticated),
+        _ => {
+            eprintln!("auth_reject: keycloak_claim=optional_text source={key}");
+            Err(AccessError::Unauthenticated)
+        },
     }
 }
 fn string_list(value: Option<&Value>) -> Result<Value, AccessError> {

@@ -1,0 +1,18 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(dashboard)/layout,_N_T_/(dashboard)/dashboard/layout,_N_T_/(dashboard)/dashboard/admin/layout,_N_T_/(dashboard)/dashboard/admin/policies/layout,_N_T_/(dashboard)/dashboard/admin/policies/page,_N_T_/dashboard/admin/policies"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/!KGRhc2hib2FyZCk/dashboard/admin/policies/__PAGE__",
+    "/!KGRhc2hib2FyZCk/dashboard/admin/policies",
+    "/!KGRhc2hib2FyZCk/dashboard/admin",
+    "/!KGRhc2hib2FyZCk/dashboard",
+    "/!KGRhc2hib2FyZCk",
+    "/_index",
+    "/_head"
+  ]
+}

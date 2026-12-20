@@ -49,11 +49,10 @@ KEYCLOAK_CLIENT_SECRET = os.environ.get('KEYCLOAK_CLIENT_SECRET', '')
 KEYCLOAK_ADMIN_USERNAME = os.environ.get('KEYCLOAK_ADMIN_USERNAME', '')
 KEYCLOAK_ADMIN_PASSWORD = os.environ.get('KEYCLOAK_ADMIN_PASSWORD', '')
 
-if not KEYCLOAK_CLIENT_SECRET:
-    logger.warning(
-        'KEYCLOAK_CLIENT_SECRET is not set. '
-        'Keycloak authentication will fail until it is configured.'
-    )
+# A client secret is only used by Keycloak token-endpoint operations for
+# confidential clients. Importing this module also serves JWT verification
+# and SPIFFE-authenticated API requests, neither of which requires it.
+# Let the selected authentication operation report configuration failures.
 
 # JWT Configuration
 JWT_ALGORITHM = 'RS256'

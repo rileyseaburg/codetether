@@ -217,67 +217,297 @@ struct WorkChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let session {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(session.workerName).font(.headline)
-                    Text(session.workspacePath).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    Text(session.model ?? "Choose a model before sending").font(.caption2).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding().background(.thinMaterial)
+                // Instagram-inspired high-contrast conversation header with live model switcher
+                HStack(spacing: 12) {
+                    ZStack(alignment: .bottomTrailing) {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [.cyan, .indigo],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 40, height: 40)
+                            .overlay(
+                                Image(systemName: "cpu.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                            )
+                        Circle()
+                            .fill(session.isRunning ? Color.orange : Color.green)
+                            .frame(width: 12, height: 12)
+                            .overlay(Circle().stroke(Color.black, lineWidth: 2))
+                    }
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.workerName)
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        Text(session.workspacePath)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.78))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        choosingModel = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                                .font(.caption2)
+                            Text(shortModelLabel(session.model))
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 36)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                    }
+                    .accessibilityLabel("Model: \(session.model ?? "Not selected")")
+                    .accessibilityHint("Tap to switch models at any time, including mid-turn")
+                    .accessibilityIdentifier("workChat.modelPill")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color(red: 0.07, green: 0.07, blue: 0.11))
+
+                Divider().background(Color.white.opacity(0.12))
+
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 18) {
+                        LazyVStack(alignment: .leading, spacing: 16) {
                             ForEach(session.turns) { turn in
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("You").font(.caption).foregroundStyle(.secondary)
-                                    Text(turn.prompt).textSelection(.enabled)
-                                    Divider()
-                                    Text(session.workerName).font(.caption).foregroundStyle(.cyan)
-                                    if let response = turn.response, !response.isEmpty { Text(response).textSelection(.enabled).accessibilityIdentifier("workChat.response") }
-                                    else if [.pending, .working].contains(turn.status) { ProgressView("Agent is working…") }
-                                    if let failure = turn.error {
-                                        let issue = AgentCallFailure(failure)
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            Label(issue.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                                            Text(issue.message).font(.callout)
-                                            if turn.id == session.turns.last?.id && !session.isRunning {
-                                                HStack {
-                                                    if issue.canChooseModel { Button("Change Model") { choosingModel = true } }
-                                                    Button("Retry") {
-                                                        Task { do { try await controller.retry(sessionId) } catch { self.error = error.localizedDescription } }
-                                                    }.accessibilityIdentifier("workChat.retry")
-                                                }
-                                            }
-                                            DisclosureGroup("Technical details") { Text(failure).font(.caption).textSelection(.enabled) }
-                                        }.accessibilityIdentifier("workChat.failure")
+                                VStack(alignment: .leading, spacing: 12) {
+                                    // User prompt bubble (right-aligned Instagram DM style)
+                                    HStack {
+                                        Spacer(minLength: 40)
+                                        Text(turn.prompt)
+                                            .font(.body)
+                                            .foregroundStyle(.white)
+                                            .textSelection(.enabled)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 10)
+                                            .background(
+                                                LinearGradient(
+                                                    colors: [Color(red: 0.15, green: 0.45, blue: 0.95), Color(red: 0.36, green: 0.28, blue: 0.88)],
+                                                    startPoint: .topLeading,
+                                                    endPoint: .bottomTrailing
+                                                ),
+                                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                            )
                                     }
-                                    if let id = turn.taskId { Text("Task \(id)").font(.caption2).foregroundStyle(.secondary).textSelection(.enabled) }
-                                }.padding().frame(maxWidth: .infinity, alignment: .leading).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12)).id(turn.id)
+
+                                    // Live steering instructions sent mid-turn
+                                    if let steers = turn.steers, !steers.isEmpty {
+                                        ForEach(Array(steers.enumerated()), id: \.offset) { _, steer in
+                                            HStack {
+                                                Spacer(minLength: 48)
+                                                Label(steer, systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                                                    .font(.callout)
+                                                    .foregroundStyle(.white)
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 8)
+                                                    .background(Color.orange.opacity(0.28), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                            .stroke(Color.orange.opacity(0.65), lineWidth: 1)
+                                                    )
+                                            }
+                                            .accessibilityLabel("Steering instruction: \(steer)")
+                                        }
+                                    }
+
+                                    // Agent response card
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        HStack {
+                                            Text(session.workerName)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.cyan)
+                                            Spacer()
+                                            if let id = turn.taskId {
+                                                Text("Task \(String(id.prefix(8)))")
+                                                    .font(.caption2.monospaced())
+                                                    .foregroundStyle(.white.opacity(0.68))
+                                                    .textSelection(.enabled)
+                                            }
+                                        }
+
+                                        if let response = turn.response, !response.isEmpty {
+                                            Text(response)
+                                                .font(.body)
+                                                .foregroundStyle(.white)
+                                                .textSelection(.enabled)
+                                                .accessibilityIdentifier("workChat.response")
+
+                                            #if os(iOS)
+                                            let artifacts = ArtifactExtractor.extract(from: response)
+                                            if !artifacts.isEmpty {
+                                                VStack(spacing: 10) {
+                                                    ForEach(artifacts) { artifact in
+                                                        LiveArtifactCard(artifact: artifact)
+                                                    }
+                                                }
+                                                .padding(.top, 4)
+                                            }
+                                            #endif
+                                        } else if [.pending, .working].contains(turn.status) {
+                                            HStack(spacing: 10) {
+                                                ProgressView()
+                                                    .tint(.cyan)
+                                                Text("Agent is working… You can steer or switch models below.")
+                                                    .font(.callout)
+                                                    .foregroundStyle(.white.opacity(0.84))
+                                            }
+                                        }
+
+                                        if let failure = turn.error {
+                                            let issue = AgentCallFailure(failure)
+                                            VStack(alignment: .leading, spacing: 8) {
+                                                Label(issue.title, systemImage: "exclamationmark.triangle.fill")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(.orange)
+                                                Text(issue.message)
+                                                    .font(.callout)
+                                                    .foregroundStyle(.white.opacity(0.92))
+                                                if turn.id == session.turns.last?.id && !session.isRunning {
+                                                    HStack(spacing: 12) {
+                                                        if issue.canChooseModel {
+                                                            Button("Change Model") { choosingModel = true }
+                                                                .buttonStyle(.bordered)
+                                                        }
+                                                        Button("Retry") {
+                                                            Task { do { try await controller.retry(sessionId) } catch { self.error = error.localizedDescription } }
+                                                        }
+                                                        .buttonStyle(.borderedProminent)
+                                                        .accessibilityIdentifier("workChat.retry")
+                                                    }
+                                                }
+                                                DisclosureGroup("Technical details") {
+                                                    Text(failure)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.white.opacity(0.8))
+                                                        .textSelection(.enabled)
+                                                }
+                                                .foregroundStyle(.white.opacity(0.84))
+                                            }
+                                            .accessibilityIdentifier("workChat.failure")
+                                        }
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color(red: 0.10, green: 0.10, blue: 0.15), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                                    )
+                                }
+                                .id(turn.id)
                             }
-                        }.padding()
+                        }
+                        .padding(16)
                     }
-                    .onChange(of: session.turns.count) { _, _ in if let id = session.turns.last?.id { proxy.scrollTo(id, anchor: .bottom) } }
+                    .onChange(of: session.turns.count) { _, _ in
+                        if let id = session.turns.last?.id {
+                            proxy.scrollTo(id, anchor: .bottom)
+                        }
+                    }
                 }
-                if let error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal) }
-                HStack(alignment: .bottom) {
-                    TextField("Message this agent…", text: $draft, axis: .vertical).lineLimit(1...6)
-                        .textFieldStyle(.roundedBorder).accessibilityIdentifier("workChat.message")
+
+                if let error {
+                    Text(error)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color(red: 1.0, green: 0.48, blue: 0.48))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                }
+
+                // Always-active composer (supports live steering while agent is working)
+                HStack(alignment: .bottom, spacing: 10) {
+                    if session.isRunning {
+                        Button {
+                            Task {
+                                do { try await controller.stop(sessionId) }
+                                catch { self.error = error.localizedDescription }
+                            }
+                        } label: {
+                            Image(systemName: "stop.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(.red)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel("Stop agent")
+                        .accessibilityHint("Cancels the active task")
+                    }
+
+                    TextField(
+                        session.isRunning ? "Steer this agent…" : "Message this agent…",
+                        text: $draft,
+                        axis: .vertical
+                    )
+                    .lineLimit(1...6)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .foregroundStyle(.white)
+                    .accessibilityIdentifier("workChat.message")
+
                     Button {
+                        let textToSend = draft
                         sending = true
-                        Task { defer { sending = false }; do { try await controller.send(draft, to: sessionId); draft = ""; error = nil } catch { self.error = error.localizedDescription } }
-                    } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }
-                    .disabled(sending || session.isRunning || session.model == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Task {
+                            defer { sending = false }
+                            do {
+                                if session.isRunning {
+                                    try await controller.steer(textToSend, to: sessionId)
+                                } else {
+                                    try await controller.send(textToSend, to: sessionId)
+                                }
+                                draft = ""
+                                error = nil
+                            } catch {
+                                self.error = error.localizedDescription
+                            }
+                        }
+                    } label: {
+                        Image(systemName: session.isRunning ? "paperplane.circle.fill" : "arrow.up.circle.fill")
+                            .font(.title)
+                            .foregroundStyle(session.isRunning ? .orange : .cyan)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .disabled(sending || session.model == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel(session.isRunning ? "Send steering instruction" : "Send message")
                     .accessibilityIdentifier("workChat.send")
-                }.padding().background(.thinMaterial)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color(red: 0.07, green: 0.07, blue: 0.11))
             }
         }
         .navigationTitle("Work Session")
         .toolbar {
             Button("Model", systemImage: "slider.horizontal.3") { choosingModel = true }
-                .disabled(session?.isRunning == true).accessibilityIdentifier("workChat.chooseModel")
+                .accessibilityLabel("Choose model")
+                .accessibilityIdentifier("workChat.chooseModel")
         }
         .sheet(isPresented: $choosingModel) {
             WorkerModelPicker(models: controller.models(for: sessionId), selection: Binding(
                 get: { session?.model ?? "" },
-                set: { value in do { try controller.selectModel(value, for: sessionId) } catch { self.error = error.localizedDescription } }))
+                set: { value in
+                    do {
+                        try controller.selectModel(value, for: sessionId, allowWhileRunning: true)
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                }))
                 .task { await controller.refresh() }
         }
         .task(id: session?.currentTaskId) {
@@ -287,5 +517,11 @@ struct WorkChatView: View {
                 catch { self.error = error.localizedDescription; do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { break } }
             }
         }
+    }
+
+    private func shortModelLabel(_ model: String?) -> String {
+        guard let model, !model.isEmpty else { return "Model" }
+        let parts = model.split(separator: "/")
+        return String(parts.last ?? Substring(model))
     }
 }

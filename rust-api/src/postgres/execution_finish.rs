@@ -193,6 +193,7 @@ fn finish_committed(
     } else {
         None
     };
+    let sync_board_ticket = retry.is_none();
     let now = now.isoformat();
     let followup = if completion.status == "completed" && !cancellation {
         super::post_clone::enqueue(&mut connection, worker, &task, &now, job_scopes)?
@@ -298,6 +299,17 @@ fn finish_committed(
         .map_err(|_| Error::Unavailable)?;
     let task = AgentTask::from_row(&row, &created).map_err(|_| Error::Unavailable)?;
     super::decision_audit::settle_task(&mut connection, &worker.tenant, completion.task)?;
+    if sync_board_ticket && super::board_reaper::task_sync::is_terminal_task_status(completion.status) {
+        super::board_reaper::task_sync::sync_terminal_task(
+            &mut connection, &worker.tenant, completion.task, completion.status,
+            completion.result.or(completion.error),
+        )?;
+    }
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    if let Some(board_id) = row.get("metadata").and_then(|metadata| match metadata { Value::Object(fields) => fields.get("board"), _ => None }).and_then(|board| match board {
+        Value::Object(fields) => fields.get("board_id"), _ => None,
+    }).and_then(|value| match value { Value::String(id) => Some(id.as_str()), _ => None }) {
+        super::board_events_http::publish::broadcast_recent(config, &worker.tenant, board_id);
+    }
     Ok((receipt, task))
 }

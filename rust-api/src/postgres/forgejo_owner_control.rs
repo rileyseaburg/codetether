@@ -21,7 +21,7 @@ pub struct Cancellation {
 }
 pub fn route<A: Authenticate>(runtime: &Runtime<A>, request: &Request) -> Response {
     handle(request, |c| {
-        runtime.cancel_forgejo_owner(
+        runtime.request_forgejo_owner_cancellation(
             &Scope {
                 tenant: &c.tenant,
                 owner: &c.owner,
@@ -80,7 +80,7 @@ fn parse(request: &Request) -> Result<Cancellation, ()> {
 }
 pub fn handle(
     request: &Request,
-    mut cancel: impl FnMut(&Cancellation) -> Result<(usize, bool), Error>,
+    mut cancel: impl FnMut(&Cancellation) -> Result<(usize, bool, bool), Error>,
 ) -> Response {
     if request.method != "POST" {
         return failure(405, "method_not_allowed");
@@ -92,10 +92,10 @@ pub fn handle(
         return failure(400, "invalid_owner_cancellation");
     };
     match cancel(&c) {
-        Ok((count, notified)) => no_store(Response::json(
-            200,
+        Ok((count, notified, pending)) => no_store(Response::json(
+            if pending { 202 } else { 200 },
             &Value::Object(Object::from([
-                ("cancellation_committed".into(), Value::Bool(true)),
+                ("cancellation_committed".into(), Value::Bool(!pending)),
                 ("affected_tasks".into(), (count as u64).into()),
                 ("notifications_delivered".into(), Value::Bool(notified)),
             ])),
@@ -146,12 +146,19 @@ mod tests {
         let response = handle(&request(), |c| {
             assert_eq!(c.attempt, 2);
             assert_eq!(c.tenant, "tenant");
-            Ok((3, false))
+            Ok((3, false, false))
         });
         assert_eq!(response.status, 200);
         let body = std::str::from_utf8(&response.body).unwrap();
         assert!(body.contains("\"cancellation_committed\":true"));
         assert!(body.contains("\"notifications_delivered\":false"));
+        let pending = handle(&request(), |_| Ok((2, true, true)));
+        assert_eq!(pending.status, 202);
+        assert!(
+            std::str::from_utf8(&pending.body)
+                .unwrap()
+                .contains("\"cancellation_committed\":false")
+        );
         for (error, status) in [
             (Error::Forbidden, 403),
             (Error::Conflict, 409),

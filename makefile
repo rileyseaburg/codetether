@@ -6,8 +6,8 @@ export
 
 # Variables
 DOCKER_IMAGE_NAME = a2a-server-mcp
-# Extract version from codetether-agent Cargo.toml (e.g. "1.1.6-alpha-2" -> "v1.1.6-alpha-2")
-CODETETHER_VERSION := $(shell grep '^version' codetether-agent/Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
+# Extract version from the separate agent repository package manifest (e.g. "1.1.6-alpha-2" -> "v1.1.6-alpha-2")
+CODETETHER_VERSION := $(shell grep '^version' codetether-agent/crates/codetether-agent/Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
 DOCKER_TAG ?= v$(CODETETHER_VERSION)
 DOCKER_REGISTRY ?= us-central1-docker.pkg.dev/spotlessbinco/codetether
 OCI_REGISTRY = us-central1-docker.pkg.dev/spotlessbinco/codetether
@@ -21,6 +21,7 @@ NAMESPACE ?= a2a-server
 RELEASE_NAME ?= codetether
 VALUES_FILE ?= chart/codetether-values.yaml
 RELOAD ?= 0
+GENERATE_API ?= 0
 
 # Local systemd worker (optional)
 LOCAL_WORKER_SERVICE ?= codetether-ubuntu-dev
@@ -33,7 +34,9 @@ LOCAL_WORKER_INSTALL_SCRIPT ?= legacy/agent_worker/install-codetether-worker.sh
 SUDO ?= sudo
 
 # Additional image names for full platform
-MARKETING_IMAGE_NAME = codetether-marketing
+MARKETING_IMAGE_NAME ?= codetether-marketing
+# Keep the deployed image name compatible with existing Helm resources.
+WEB_IMAGE_NAME ?= $(MARKETING_IMAGE_NAME)
 DOCS_IMAGE_NAME = codetether-docs
 VOICE_AGENT_IMAGE_NAME = codetether-voice-agent
 
@@ -259,9 +262,11 @@ help: ## Show this help message
 	@grep -E '^local-worker-[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-25s\033[0m %s\n", $$1, $$2}'
 	@echo ""
 	@echo "Environment variables:"
-	@echo "  DOCKER_TAG      - Docker image tag (default: latest)"
+	@echo "  DOCKER_TAG      - Docker image tag (default: v$(CODETETHER_VERSION))"
 	@echo "  NAMESPACE       - Kubernetes namespace (default: a2a-server)"
-	@echo "  CHART_VERSION   - Helm chart version (default: 0.4.2)"
+	@echo "  CHART_VERSION   - Helm chart version (default: $(CHART_VERSION))"
+	@echo "  WEB_PORT        - Web development port (default: 3001; MARKETING_PORT remains supported)"
+	@echo "  WEB_IMAGE_NAME  - Web image repository name (default: codetether-marketing)"
 	@echo "  VALUES_FILE     - Path to Helm values file"
 	@echo "  DEBUG           - Enable debug output for deployments"
 	@echo "  KNATIVE_ENABLED - Override knative.enabled (true|false)"
@@ -298,9 +303,9 @@ models-update: ## Pull latest from upstream models.dev and rebuild
 docker-build: models-build ## Build Docker image (API server only)
 	docker build -t $(DOCKER_IMAGE_NAME):$(DOCKER_TAG) . --network=host
 
-.PHONY: docker-build-marketing
-docker-build-marketing: ## Build marketing site Docker image
-	docker build -t $(MARKETING_IMAGE_NAME):$(DOCKER_TAG) ./web --network=host
+.PHONY: docker-build-web
+docker-build-web: ## Build web application Docker image
+	docker build -t $(WEB_IMAGE_NAME):$(DOCKER_TAG) ./web --network=host
 
 .PHONY: docker-build-docs
 docker-build-docs: ## Build docs site Docker image
@@ -311,7 +316,7 @@ docker-build-voice-agent: ## Build voice agent Docker image
 	docker build -t $(VOICE_AGENT_IMAGE_NAME):$(DOCKER_TAG) ./apps/voice-agent --network=host
 
 .PHONY: docker-build-all
-docker-build-all: docker-build docker-build-marketing docker-build-docs docker-build-voice-agent docker-build-worker ## Build all Docker images (server, marketing, docs, voice-agent, worker)
+docker-build-all: docker-build docker-build-web docker-build-docs docker-build-voice-agent docker-build-worker ## Build all Docker images (server, web, docs, voice-agent, worker)
 
 .PHONY: docker-build-no-cache
 docker-build-no-cache: ## Build Docker image without cache
@@ -349,10 +354,10 @@ docker-push: ## Push API server Docker image to OCI registry
 	docker tag $(DOCKER_IMAGE_NAME):$(DOCKER_TAG) $(OCI_REGISTRY)/$(DOCKER_IMAGE_NAME):$(DOCKER_TAG)
 	docker push $(OCI_REGISTRY)/$(DOCKER_IMAGE_NAME):$(DOCKER_TAG)
 
-.PHONY: docker-push-marketing
-docker-push-marketing: ## Push marketing site Docker image to OCI registry
-	docker tag $(MARKETING_IMAGE_NAME):$(DOCKER_TAG) $(OCI_REGISTRY)/$(MARKETING_IMAGE_NAME):$(DOCKER_TAG)
-	docker push $(OCI_REGISTRY)/$(MARKETING_IMAGE_NAME):$(DOCKER_TAG)
+.PHONY: docker-push-web
+docker-push-web: ## Push web application Docker image to OCI registry
+	docker tag $(WEB_IMAGE_NAME):$(DOCKER_TAG) $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):$(DOCKER_TAG)
+	docker push $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):$(DOCKER_TAG)
 
 .PHONY: docker-push-docs
 docker-push-docs: ## Push docs site Docker image to OCI registry
@@ -365,7 +370,7 @@ docker-push-voice-agent: ## Push voice agent Docker image to OCI registry
 	docker push $(OCI_REGISTRY)/$(VOICE_AGENT_IMAGE_NAME):$(DOCKER_TAG)
 
 .PHONY: docker-push-all
-docker-push-all: docker-push docker-push-marketing docker-push-docs docker-push-voice-agent docker-push-worker ## Push all Docker images to OCI registry
+docker-push-all: docker-push docker-push-web docker-push-docs docker-push-voice-agent docker-push-worker ## Push all Docker images to OCI registry
 
 .PHONY: docker-push-custom
 docker-push-custom: ## Push Docker image to custom registry
@@ -494,23 +499,35 @@ ANNOTATION_AUTO_APPROVE ?= all
 ANNOTATION_BROWSERCTL_BASE ?= http://127.0.0.1:4478
 ANNOTATION_BROWSERCTL_TOKEN ?=
 
+# Validate API configuration before starting background processes.
+.PHONY: check-dev-database
+check-dev-database:
+	@if [ -z "$${DATABASE_URL:-}" ] && [ -z "$${A2A_DATABASE_URL:-}" ]; then \
+		echo "Error: local API startup requires DATABASE_URL or A2A_DATABASE_URL." >&2; \
+		echo "Set a development PostgreSQL URL in the root .env or export it in your shell." >&2; \
+		echo "For the UI alone with a configured backend, run: make dev-web" >&2; \
+		exit 1; \
+	fi
+
 .PHONY: dev-migrate
 dev-migrate: ## Apply pending database migrations with the native Rust runner
 	./scripts/migrate
+
+.PHONY: dev-web
+dev-web: ## Run only the web UI using web/.env.local backend settings
+	node scripts/dev-web.cjs $(WEB_PORT)
 
 .PHONY: run
 run: ## Build and run the Rust API locally (no UI)
 	./scripts/run-api --listen 127.0.0.1:$(PORT)
 
-.PHONY: run-dev
+.PHONY: run-dev dev dev-with-worker
 run-dev: dev ## Start the Rust API and web UI
 
-.PHONY: dev
 dev: ## Prepare PostgreSQL, then start the Rust API and web UI
 	node scripts/dev-database.cjs
 	$(MAKE) dev-no-worker
 
-.PHONY: dev-with-worker
 dev-with-worker: ## Prepare PostgreSQL, then start the Rust API, UI, and worker
 	node scripts/dev-database.cjs
 	$(MAKE) run-all
@@ -605,9 +622,9 @@ codetether-docs-deploy: ## Deploy CodeTether documentation
 # Cleanup targets
 .PHONY: clean
 clean: ## Clean up temporary files
-	find . -type f -name "*.pyc" -delete
-	find . -type d -name "__pycache__" -delete
-	find . -type d -name "*.egg-info" -exec rm -rf {} +
+	find . \( -type d \( -name ".git" -o -name ".codetether*" -o -name ".worktrees" -o -name "worktrees" -o -name "node_modules" -o -name ".venv" -o -name "venv" -o -name "artifacts" -o -path "./codetether-agent" -o -path "./models.dev" \) -prune \) -o \
+		\( -type d \( -name "__pycache__" -o -name "*.egg-info" \) -prune -exec rm -rf {} + \) -o \
+		\( -type f -name "*.pyc" -exec rm -f {} + \)
 	rm -rf build/ dist/ .pytest_cache/ .coverage htmlcov/
 
 .PHONY: clean-docker
@@ -778,11 +795,11 @@ validate-knative-cron-config: ## Validate required Knative cron config for produ
 	fi
 
 .PHONY: k8s-prod
-k8s-prod: validate-knative-cron-config docker-build-all docker-push-all helm-package helm-push helm-package-voice-agent helm-push-voice-agent ## Build and deploy ALL containers to production (server, marketing, docs, voice-agent, worker)
+k8s-prod: validate-knative-cron-config docker-build-all docker-push-all helm-package helm-push helm-package-voice-agent helm-push-voice-agent ## Build and deploy ALL containers to production (server, web, docs, voice-agent, worker)
 	@chmod +x scripts/bluegreen-deploy.sh
 	@echo "🚀 Starting PRODUCTION environment blue-green deployment"
 	@echo "⚠️  WARNING: This deploys to PRODUCTION!"
-	@echo "📦 Deploying: API Server, Marketing Site, Documentation Site, Voice Agent, Knative Worker"
+	@echo "📦 Deploying: API Server, Web Application, Documentation Site, Voice Agent, Knative Worker"
 	NAMESPACE=$(NAMESPACE) RELEASE_NAME=$(RELEASE_NAME) \
 		VALUES_FILE=$(VALUES_FILE) \
 		CHART_SOURCE=$(if $(CHART_SOURCE),$(CHART_SOURCE),local) CHART_VERSION=$(CHART_VERSION) \
@@ -1056,11 +1073,11 @@ codetether-deploy: ## Deploy CodeTether with values file (auto-recovers from stu
 		-n $(NAMESPACE) \
 		-f $(VALUES_FILE) $(HELM_DEPLOY_ARGS)
 
-.PHONY: codetether-build-marketing
-codetether-build-marketing: ## Build and push marketing site
-	cd web && docker build -t $(OCI_REGISTRY)/codetether-marketing:latest -t $(OCI_REGISTRY)/codetether-marketing:$(CHART_VERSION) .
-	docker push $(OCI_REGISTRY)/codetether-marketing:latest
-	docker push $(OCI_REGISTRY)/codetether-marketing:$(CHART_VERSION)
+.PHONY: codetether-build-web
+codetether-build-web: ## Build and push web application
+	cd web && docker build -t $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):latest -t $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):$(CHART_VERSION) .
+	docker push $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):latest
+	docker push $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):$(CHART_VERSION)
 
 .PHONY: codetether-build-docs
 codetether-build-docs: ## Build and push docs site
@@ -1069,14 +1086,14 @@ codetether-build-docs: ## Build and push docs site
 	docker push $(OCI_REGISTRY)/codetether-docs:$(CHART_VERSION)
 
 .PHONY: codetether-build-all
-codetether-build-all: codetether-build-marketing codetether-build-docs docker-build docker-push ## Build and push all CodeTether images
+codetether-build-all: codetether-build-web codetether-build-docs docker-build docker-push ## Build and push all CodeTether images
 
-.PHONY: codetether-deploy-marketing
-codetether-deploy-marketing: codetether-build-marketing codetether-restart-marketing ## Build, push, and deploy marketing site
+.PHONY: codetether-deploy-web
+codetether-deploy-web: codetether-build-web codetether-restart-web ## Build, push, and deploy web application
 
-.PHONY: codetether-restart-marketing
-codetether-restart-marketing: ## Restart marketing deployment
-	kubectl set image deployment/codetether-marketing marketing=$(OCI_REGISTRY)/codetether-marketing:$(CHART_VERSION) -n $(NAMESPACE)
+.PHONY: codetether-restart-web
+codetether-restart-web: ## Restart web deployment
+	kubectl set image deployment/codetether-marketing marketing=$(OCI_REGISTRY)/$(WEB_IMAGE_NAME):$(CHART_VERSION) -n $(NAMESPACE)
 	kubectl rollout restart deployment/codetether-marketing -n $(NAMESPACE)
 	kubectl rollout status deployment/codetether-marketing -n $(NAMESPACE) --timeout=120s
 
@@ -1091,15 +1108,15 @@ codetether-restart-api: ## Restart API deployment
 	kubectl rollout status deployment codetether-a2a-server-deployment-blue -n $(NAMESPACE) --timeout=120s
 
 .PHONY: codetether-restart-all
-codetether-restart-all: codetether-restart-marketing codetether-restart-docs codetether-restart-api ## Restart all deployments
+codetether-restart-all: codetether-restart-web codetether-restart-docs codetether-restart-api ## Restart all deployments
 
 .PHONY: codetether-deploy-voice
-codetether-deploy-voice: codetether-build-marketing docker-build-voice-agent docker-push-voice-agent ## Build and deploy marketing site + voice agent
+codetether-deploy-voice: codetether-build-web docker-build-voice-agent docker-push-voice-agent ## Build and deploy web application + voice agent
 	kubectl rollout restart deployment/codetether-voice-agent-codetether-voice-agent -n $(NAMESPACE)
 	@$(MAKE) voice-agent-deploy
 
-.PHONY: codetether-logs-marketing
-codetether-logs-marketing: ## Show marketing site logs
+.PHONY: codetether-logs-web
+codetether-logs-web: ## Show web application logs
 	kubectl logs -f deployment/codetether-marketing -n $(NAMESPACE)
 
 .PHONY: codetether-logs-api
@@ -1121,7 +1138,7 @@ codetether-status: ## Show CodeTether deployment status
 	kubectl get certificates -n $(NAMESPACE)
 
 .PHONY: codetether-full-deploy
-codetether-full-deploy: codetether-build-all helm-package helm-push codetether-deploy codetether-restart-marketing codetether-restart-docs ## Full build and deploy pipeline
+codetether-full-deploy: codetether-build-all helm-package helm-push codetether-deploy codetether-restart-web codetether-restart-docs ## Full build and deploy pipeline
 
 
 .PHONY: test-models
@@ -1210,34 +1227,34 @@ voice-agent-restart: ## Restart voice agent deployment
 	kubectl rollout restart deployment/$(VOICE_AGENT_RELEASE_NAME) -n $(NAMESPACE)
 	kubectl rollout status deployment/$(VOICE_AGENT_RELEASE_NAME) -n $(NAMESPACE) --timeout=120s
 
-.PHONY: marketing-build-push-deploy
-marketing-build-push-deploy: codetether-build-marketing codetether-restart-marketing ## Build, push, and rolling restart marketing site
-	@echo "✅ Marketing site built, pushed, and deployed."
+.PHONY: web-build-push-deploy
+web-build-push-deploy: codetether-build-web codetether-restart-web ## Build, push, and rolling restart web application
+	@echo "✅ Web application built, pushed, and deployed."
 
-.PHONY: codetether-marketing-deploy
-codetether-marketing-deploy: codetether-build-marketing codetether-restart-marketing ## Build, push, and deploy marketing site (alias)
-	@echo "✅ Marketing site deployed."
+.PHONY: codetether-web-deploy
+codetether-web-deploy: codetether-build-web codetether-restart-web ## Build, push, and deploy web application (alias)
+	@echo "✅ Web application deployed."
 
 # =============================================================================
-# Marketing Site Blue-Green Deployment
+# Web Application Blue-Green Deployment
 # =============================================================================
 
-.PHONY: marketing-bluegreen
-marketing-bluegreen: codetether-build-marketing marketing-bluegreen-deploy ## Build marketing image and deploy with blue-green strategy
-	@echo "✅ Marketing site blue-green deployment complete."
+.PHONY: web-bluegreen
+web-bluegreen: codetether-build-web web-bluegreen-deploy ## Build web image and deploy with blue-green strategy
+	@echo "✅ Web application blue-green deployment complete."
 
-.PHONY: marketing-bluegreen-deploy
-marketing-bluegreen-deploy: ## Deploy marketing site with blue-green (assumes image exists)
+.PHONY: web-bluegreen-deploy
+web-bluegreen-deploy: ## Deploy web application with blue-green (assumes image exists)
 	@chmod +x scripts/bluegreen-marketing.sh
 	IMAGE_TAG=$(DOCKER_TAG) NAMESPACE=$(NAMESPACE) ./scripts/bluegreen-marketing.sh deploy
 
-.PHONY: marketing-bluegreen-rollback
-marketing-bluegreen-rollback: ## Rollback marketing site to previous blue-green slot
+.PHONY: web-bluegreen-rollback
+web-bluegreen-rollback: ## Rollback web application to previous blue-green slot
 	@chmod +x scripts/bluegreen-marketing.sh
 	NAMESPACE=$(NAMESPACE) ./scripts/bluegreen-marketing.sh rollback
 
-.PHONY: marketing-bluegreen-status
-marketing-bluegreen-status: ## Show marketing site blue-green deployment status
+.PHONY: web-bluegreen-status
+web-bluegreen-status: ## Show web application blue-green deployment status
 	@chmod +x scripts/bluegreen-marketing.sh
 	NAMESPACE=$(NAMESPACE) ./scripts/bluegreen-marketing.sh status
 
@@ -1370,6 +1387,44 @@ policy-test-all: policy-test policy-test-rust
 	@echo "🔒 Running Python policy integration tests..."
 	OPA_LOCAL_MODE=true python -m pytest tests/test_policy.py tests/test_policy_middleware.py -v
 	@echo "✅ All policy tests passed!"
+
+# Compatibility aliases for existing scripts and operator commands.
+.PHONY: codetether-restart-marketing
+codetether-restart-marketing: codetether-restart-web ## Compatibility alias for codetether-restart-web
+
+.PHONY: marketing-bluegreen-rollback
+marketing-bluegreen-rollback: web-bluegreen-rollback ## Compatibility alias for web-bluegreen-rollback
+
+.PHONY: codetether-deploy-marketing
+codetether-deploy-marketing: codetether-deploy-web ## Compatibility alias for codetether-deploy-web
+
+.PHONY: marketing-build-push-deploy
+marketing-build-push-deploy: web-build-push-deploy ## Compatibility alias for web-build-push-deploy
+
+.PHONY: codetether-marketing-deploy
+codetether-marketing-deploy: codetether-web-deploy ## Compatibility alias for codetether-web-deploy
+
+.PHONY: codetether-build-marketing
+codetether-build-marketing: codetether-build-web ## Compatibility alias for codetether-build-web
+
+.PHONY: marketing-bluegreen-deploy
+marketing-bluegreen-deploy: web-bluegreen-deploy ## Compatibility alias for web-bluegreen-deploy
+
+.PHONY: marketing-bluegreen-status
+marketing-bluegreen-status: web-bluegreen-status ## Compatibility alias for web-bluegreen-status
+
+.PHONY: codetether-logs-marketing
+codetether-logs-marketing: codetether-logs-web ## Compatibility alias for codetether-logs-web
+
+.PHONY: docker-build-marketing
+docker-build-marketing: docker-build-web ## Compatibility alias for docker-build-web
+
+.PHONY: docker-push-marketing
+docker-push-marketing: docker-push-web ## Compatibility alias for docker-push-web
+
+.PHONY: marketing-bluegreen
+marketing-bluegreen: web-bluegreen ## Compatibility alias for web-bluegreen
+
 
 .PHONY: check-worker-registry-size
 check-worker-registry-size: ## Print aggregate worker registry storage sizes using Rust

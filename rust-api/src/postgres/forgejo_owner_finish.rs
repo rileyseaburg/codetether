@@ -31,6 +31,11 @@ fn load(
     if attempt == 0 || meta.get("review_attempt") != Some(&attempt.into()) {
         return Err(Error::Conflict);
     }
+    if meta.get("review_owner_cancel_requested_attempt") == Some(&attempt.into())
+        || meta.get("review_chunks_cancel_pending_attempt") == Some(&attempt.into())
+    {
+        return Err(Error::Conflict);
+    }
     let row=one(c,"SELECT to_jsonb(d) FROM forgejo_review_decisions d WHERE tenant_id=$1 AND owner_task_id=$2 AND attempt=$3::bigint FOR UPDATE",
         &[Some(scope.tenant),Some(scope.owner),Some(&attempt.to_string())])?.ok_or(Error::Conflict)?;
     if text(&row, "repository")? != Some(scope.repository)

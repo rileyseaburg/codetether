@@ -1,0 +1,18 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(dashboard)/layout,_N_T_/(dashboard)/dashboard/layout,_N_T_/(dashboard)/dashboard/workflows/layout,_N_T_/(dashboard)/dashboard/workflows/github-app/layout,_N_T_/(dashboard)/dashboard/workflows/github-app/page,_N_T_/dashboard/workflows/github-app"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/!KGRhc2hib2FyZCk/dashboard/workflows/github-app/__PAGE__",
+    "/!KGRhc2hib2FyZCk/dashboard/workflows/github-app",
+    "/!KGRhc2hib2FyZCk/dashboard/workflows",
+    "/!KGRhc2hib2FyZCk/dashboard",
+    "/!KGRhc2hib2FyZCk",
+    "/_index",
+    "/_head"
+  ]
+}

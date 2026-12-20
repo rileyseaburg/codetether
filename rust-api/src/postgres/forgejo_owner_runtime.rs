@@ -430,7 +430,19 @@ impl<A: Authenticate> Runtime<A> {
             }
             progress = load()?;
         }
+        if matches!(progress, Progress::Cancelling | Progress::CancellingChunks) {
+            let keep_owner = matches!(progress, Progress::CancellingChunks);
+            self.cancel_forgejo_owner(
+                scope,
+                options.workspace,
+                options.attempt,
+                keep_owner,
+                credential,
+            )?;
+            progress = load()?;
+        }
         match progress {
+            Progress::Cancelling | Progress::CancellingChunks => return Err(Error::Conflict),
             Progress::Cancelled => {
                 self.publish_forgejo_cancelled(
                     scope,
@@ -590,7 +602,8 @@ impl<A: Authenticate> Runtime<A> {
         )?;
         Ok(Step::Finished { verdict })
     }
-    /// Returns the number of cancelled chunks and whether all notifications succeeded.
+    /// Returns only after chunk termination is confirmed. Conflict may mean a
+    /// durable cancellation request is waiting for worker ACK; callers retry.
     /// Pausing automation never prevents an authorized cancellation.
     pub fn cancel_forgejo_owner(
         &self,
@@ -600,6 +613,23 @@ impl<A: Authenticate> Runtime<A> {
         keep_owner: bool,
         credential: &Request,
     ) -> Result<(usize, bool), Error> {
+        let (count, notified, pending) = self.request_forgejo_owner_cancellation(
+            scope, workspace, attempt, keep_owner, credential,
+        )?;
+        if pending {
+            return Err(Error::Conflict);
+        }
+        Ok((count, notified))
+    }
+    /// Returns affected count, notification delivery and whether worker ACKs remain pending.
+    pub fn request_forgejo_owner_cancellation(
+        &self,
+        scope: &Scope<'_>,
+        workspace: &str,
+        attempt: u64,
+        keep_owner: bool,
+        credential: &Request,
+    ) -> Result<(usize, bool, bool), Error> {
         let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
         let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
         let auth = Authorization {
@@ -631,7 +661,10 @@ impl<A: Authenticate> Runtime<A> {
                 notified = false;
             }
         }
-        Ok((tasks.len(), notified))
+        let pending = tasks
+            .iter()
+            .any(|task| task.status() == crate::execution::Status::Running);
+        Ok((tasks.len(), notified, pending))
     }
     pub fn finish_forgejo_owner(
         &self,

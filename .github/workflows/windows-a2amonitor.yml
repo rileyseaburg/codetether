@@ -1,0 +1,31 @@
+name: Build Windows A2A Monitor (WinUI 3 / .NET 9)
+
+on:
+  push:
+    paths:
+      - 'ui/windows/A2AMonitor/**'
+      - '.github/workflows/windows-a2amonitor.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Restore & Publish WinUI 3 (win-x64 self-contained)
+        working-directory: ui/windows/A2AMonitor
+        run: |
+          dotnet restore A2AMonitor/A2AMonitor.csproj -r win-x64
+          dotnet publish A2AMonitor/A2AMonitor.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -o publish/win-x64
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: A2AMonitor-Windows-x64
+          path: ui/windows/A2AMonitor/publish/win-x64

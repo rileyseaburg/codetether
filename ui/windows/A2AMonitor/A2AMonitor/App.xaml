@@ -1,0 +1,21 @@
+<Application
+    x:Class="A2AMonitor.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedTheme="Dark">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- WCAG AA High-Contrast Obsidian Palette (matching iOS A2AMonitor) -->
+            <SolidColorBrush x:Key="ObsidianCanvasBrush" Color="#0A0A0F" />
+            <SolidColorBrush x:Key="ObsidianSurfaceBrush" Color="#14141C" />
+            <SolidColorBrush x:Key="ObsidianElevatedBrush" Color="#1C1C27" />
+            <SolidColorBrush x:Key="ObsidianBorderBrush" Color="#2C2C3A" />
+            <SolidColorBrush x:Key="AccentCyanBrush" Color="#22D3EE" />
+            <SolidColorBrush x:Key="SteerOrangeBrush" Color="#F59E0B" />
+            <SolidColorBrush x:Key="TextSecondaryBrush" Color="#D4D4E0" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

@@ -51,9 +51,16 @@ impl Authenticate for Authentication {
             .map(Identity::Local);
         }
         // This only routes a credential; it does not authenticate its claims.
-        let parsed = UnverifiedToken::parse(raw)
-            .or_else(|_| UnverifiedToken::parse_svid(raw))
-            .map_err(|_| AccessError::Unauthenticated)?;
+        let parsed = match UnverifiedToken::parse(raw) {
+            Ok(parsed) => parsed,
+            Err(_) => match UnverifiedToken::parse_svid(raw) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    eprintln!("auth_reject: jwt_parse={err:?}");
+                    return Err(AccessError::Unauthenticated);
+                }
+            },
+        };
         let workload = matches!(parsed.unverified_claims().get("sub"),Some(Value::String(subject)) if subject.get(..9).is_some_and(|prefix|prefix.eq_ignore_ascii_case("spiffe://")));
         if workload {
             self.workloads

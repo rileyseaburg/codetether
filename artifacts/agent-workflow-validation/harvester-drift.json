@@ -1,9 +1,5 @@
 [
   {
-    "path": "/spec/template/metadata/annotations/kubectl.kubernetes.io/restartedAt",
-    "valuesSuppressed": true
-  },
-  {
     "path": "/spec/template/metadata/creationTimestamp",
     "valuesSuppressed": true
   },
@@ -41,14 +37,6 @@
   },
   {
     "path": "/spec/template/spec/containers/0/terminationMessagePolicy",
-    "valuesSuppressed": true
-  },
-  {
-    "path": "/spec/template/spec/imagePullSecrets/0/name",
-    "valuesSuppressed": true
-  },
-  {
-    "path": "/spec/template/spec/imagePullSecrets/1",
     "valuesSuppressed": true
   },
   {

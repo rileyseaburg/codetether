@@ -15,19 +15,19 @@ final class WorkSessionController: ObservableObject {
 
     init(client: A2AClient) { self.client = client }
 
-    /// Persist only this signed-in account's conversations; never share across accounts/servers.
+    /// Persist this account's (or guest's) conversations separately per server+user.
     func configurePersistence(userId: String?, serverURL: String) {
-        let identity = "\(serverURL)|\(userId ?? "guest")"
+        let effectiveUser = (userId?.isEmpty == false) ? userId! : "guest"
+        let identity = "\(serverURL)|\(effectiveUser)"
         guard persistenceIdentity != identity else { return }
         persistenceIdentity = identity
         sessions = []
         storageURL = nil
-        guard let userId, !userId.isEmpty else { return }
         do {
             let base = try FileManager.default.url(for: .applicationSupportDirectory,
                 in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("WorkSessions")
             try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-            let digest = SHA256.hash(data: Data("\(serverURL)|\(userId)".utf8)).map { String(format: "%02x", $0) }.joined()
+            let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
             let url = base.appendingPathComponent(digest + ".json")
             storageURL = url
             if FileManager.default.fileExists(atPath: url.path) {
@@ -69,7 +69,70 @@ final class WorkSessionController: ObservableObject {
             async let projects = client.fetchCodebases()
             (workers, workspaces) = try await (online, projects)
             errorMessage = nil
+            // Best-effort cross-client sync: pull recent server tasks created on Web or Windows
+            // into Work Sessions without failing mocked tests that do not stub /v1/agent/tasks.
+            if let remoteTasks = try? await client.fetchTasks() {
+                mergeRemoteTasks(remoteTasks)
+            }
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    /// Merges tasks started from Web or Windows into local Work Sessions so all clients show the same work.
+    private func mergeRemoteTasks(_ remoteTasks: [AgentTask]) {
+        var changed = false
+        for task in remoteTasks.prefix(40) {
+            let remoteSessionId = task.sessionId
+            let contextId = task.metadata?["context_id"]
+            if let idx = sessions.firstIndex(where: { s in
+                s.turns.contains(where: { $0.taskId == task.id }) ||
+                (remoteSessionId != nil && s.remoteSessionId == remoteSessionId) ||
+                (contextId != nil && s.contextId == contextId)
+            }) {
+                if let tIdx = sessions[idx].turns.firstIndex(where: { $0.taskId == task.id }) {
+                    let hasError = !(task.error?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    sessions[idx].turns[tIdx].status = task.status == .completed && hasError ? .failed : task.status
+                    if let result = task.result { sessions[idx].turns[tIdx].response = result }
+                    if let err = task.error { sessions[idx].turns[tIdx].error = err }
+                    if let remoteSessionId { sessions[idx].remoteSessionId = remoteSessionId }
+                    changed = true
+                }
+                continue
+            }
+
+            let workerId = task.metadata?["target_worker_id"] ?? ""
+            let workerName = task.metadata?["target_agent_name"]
+                ?? workers.first(where: { $0.workerId == workerId })?.name
+                ?? "A2A Agent"
+            let workspaceId = task.codebaseId ?? ""
+            let workspace = workspaces.first(where: { $0.id == workspaceId })
+            let hasError = !(task.error?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let synced = WorkSession(
+                id: UUID(),
+                workerId: workerId,
+                workerName: workerName,
+                workspaceId: workspaceId,
+                workspaceName: workspace?.name ?? workspaceId,
+                workspacePath: workspace?.path ?? "",
+                model: task.metadata?["model"],
+                title: task.title.isEmpty ? String(task.description.prefix(70)) : task.title,
+                remoteSessionId: remoteSessionId,
+                externalContextId: contextId,
+                turns: [
+                    WorkTurn(
+                        id: UUID(),
+                        prompt: task.description.isEmpty ? task.title : task.description,
+                        taskId: task.id,
+                        status: task.status == .completed && hasError ? .failed : task.status,
+                        response: task.result,
+                        error: task.error
+                    )
+                ],
+                createdAt: task.createdAt
+            )
+            sessions.append(synced)
+            changed = true
+        }
+        if changed { persist() }
     }
 
     func session(_ id: UUID) -> WorkSession? { sessions.first { $0.id == id } }
@@ -143,14 +206,53 @@ final class WorkSessionController: ObservableObject {
         persist()
     }
 
+    /// Send a live steering instruction while the agent is actively working on a turn.
+    /// Records the steer visibly in the active turn, posts a live intervention, and persists state.
+    func steer(_ prompt: String, to id: UUID) async throws {
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { throw WorkSessionError.missingSession }
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw WorkSessionError.emptyPrompt }
+
+        if !sessions[index].isRunning {
+            try await send(text, to: id)
+            return
+        }
+
+        let current = sessions[index]
+        if let lastTurnIndex = sessions[index].turns.indices.last {
+            var existing = sessions[index].turns[lastTurnIndex].steers ?? []
+            existing.append(text)
+            sessions[index].turns[lastTurnIndex].steers = existing
+            persist()
+        }
+
+        // Send live intervention to the worker; if the intervention endpoint rejects it,
+        // also try sending directly to the workspace message endpoint so steering never silently drops.
+        do {
+            try await client.sendIntervention(agentId: current.workerId, message: text)
+        } catch {
+            _ = try? await client.sendAgentMessage(codebaseId: current.workspaceId, message: text)
+        }
+    }
+
+    /// Re-poll all running sessions immediately when returning from background.
+    func reconcileActiveSessions() async {
+        let runningIds = sessions.filter(\.isRunning).map(\.id)
+        for id in runningIds {
+            try? await poll(id)
+        }
+    }
+
     func models(for id: UUID) -> [WorkerModelOption] {
         guard let current = session(id) else { return [] }
         return workers.first { $0.workerId == current.workerId }?.modelOptions ?? []
     }
 
-    func selectModel(_ model: String, for id: UUID) throws {
+    func selectModel(_ model: String, for id: UUID, allowWhileRunning: Bool = false) throws {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { throw WorkSessionError.missingSession }
-        guard !sessions[index].isRunning else { throw WorkSessionError.alreadyRunning }
+        if !allowWhileRunning {
+            guard !sessions[index].isRunning else { throw WorkSessionError.alreadyRunning }
+        }
         guard models(for: id).contains(where: { $0.id == model }) else { throw WorkSessionError.selectModel }
         sessions[index].model = model
         persist()

@@ -74,7 +74,14 @@ pub fn handle_with_status_configuration<A: Authenticate>(
     })();
     let event = match parsed {
         Ok(Some(event)) => event,
-        Ok(None) => return reply(false, false, "ignored"),
+        Ok(None) => {
+            let repo_name = crate::json::parse(std::str::from_utf8(&request.body).unwrap_or(""))
+                .ok().and_then(|v| match v { Value::Object(root) => match root.get("repository") { Some(Value::Object(repo)) => match repo.get("full_name") { Some(Value::String(name)) => Some(name.clone()), _ => None }, _ => None }, _ => None });
+            if let Some(repo) = repo_name.and_then(|name| config.repositories.iter().find(|r| r.repository == name)) {
+                if super::forgejo_board_sync::webhook_bridge::project_signed_webhook(&runtime.database, &repo.tenant, &repo.repository, request).is_ok_and(|n| n > 0) { return reply(true, false, "board_synced"); }
+            }
+            return reply(false, false, "ignored");
+        }
         Err(webhook::Error::Signature) => return failure(401, "invalid_webhook_signature"),
         Err(webhook::Error::Configuration) => {
             return failure(503, "forgejo_webhook_secret_unavailable");
@@ -94,6 +101,7 @@ pub fn handle_with_status_configuration<A: Authenticate>(
     else {
         return failure(403, "repository_not_enrolled");
     };
+    let _ = super::forgejo_board_sync::webhook_bridge::project_signed_webhook(&runtime.database, &repo.tenant, &repo.repository, request);
     if let Intake::Status(event) = &event {
         return super::forgejo_status_http::handle(runtime, event, repo, load());
     }

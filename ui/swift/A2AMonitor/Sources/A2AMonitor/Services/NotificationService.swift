@@ -1,16 +1,17 @@
 import Foundation
+import os
 
 #if os(iOS)
 import UIKit
 import UserNotifications
 #endif
 
-/// Handles local user notifications for incoming monitor messages.
-///
-/// Note: This is *not* APNs push. It can only alert when the app is running
-/// (foreground/background) and actively receiving events.
+/// Handles both APNs remote push registration and local user notifications for incoming agent updates.
 final class NotificationService {
     static let shared = NotificationService()
+
+    private static let logger = Logger(subsystem: "com.a2a.monitor", category: "notifications")
+    private static let deviceTokenDefaultsKey = "apnsDeviceTokenHex"
 
     private init() {}
 
@@ -18,28 +19,31 @@ final class NotificationService {
     private var recentlyNotifiedMessageIds: [String] = []
     private let maxRecentIds = 200
 
+    /// Latest APNs device token (hex-encoded) received from UIApplicationDelegate.
+    var deviceTokenHex: String? {
+        get { UserDefaults.standard.string(forKey: Self.deviceTokenDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.deviceTokenDefaultsKey) }
+    }
+
     #if os(iOS)
     private let center = UNUserNotificationCenter.current()
     #endif
 
     // MARK: - Settings
 
-    /// Global enable switch for alerts.
-    /// Stored in UserDefaults so it can be toggled from settings UI later.
     @MainActor
     var isEnabled: Bool {
         get { UserDefaults.standard.object(forKey: "notificationsEnabled") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "notificationsEnabled") }
     }
 
-    /// If true, only notify for agent messages (recommended).
     @MainActor
     var agentOnly: Bool {
         get { UserDefaults.standard.object(forKey: "notificationsAgentOnly") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "notificationsAgentOnly") }
     }
 
-    // MARK: - Lifecycle
+    // MARK: - Lifecycle & APNs Registration
 
     func configure() {
         #if os(iOS)
@@ -52,8 +56,17 @@ final class NotificationService {
         let settings = await center.notificationSettings()
         switch settings.authorizationStatus {
         case .notDetermined:
-            _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound])
-        case .denied, .authorized, .provisional, .ephemeral:
+            let granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+            if granted {
+                await MainActor.run {
+                    UIApplication.shared.registerForRemoteNotifications()
+                }
+            }
+        case .authorized, .provisional, .ephemeral:
+            await MainActor.run {
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        case .denied:
             break
         @unknown default:
             break
@@ -61,13 +74,24 @@ final class NotificationService {
         #endif
     }
 
-    // MARK: - Notifications
+    /// Stores the APNs device token from AppDelegate so authenticated clients can upload it.
+    func updateDeviceToken(_ tokenData: Data) {
+        let hex = tokenData.map { String(format: "%02x", $0) }.joined()
+        deviceTokenHex = hex
+        Self.logger.info("Registered APNs device token (\(hex.prefix(8), privacy: .public)…)")
+        NotificationCenter.default.post(name: .apnsDeviceTokenUpdated, object: hex)
+    }
+
+    func didFailToRegisterForRemoteNotifications(_ error: Error) {
+        Self.logger.warning("APNs registration failed: \(error.localizedDescription, privacy: .public)")
+    }
+
+    // MARK: - Local Notifications
 
     @MainActor
     func notifyIfNeeded(for message: Message) {
         guard isEnabled else { return }
 
-        // Only notify on agent messages by default (avoid noisy system/tool chatter).
         if agentOnly, message.type != .agent {
             return
         }
@@ -84,6 +108,15 @@ final class NotificationService {
 
         #if os(iOS)
         scheduleLocalNotification(for: message)
+        #endif
+    }
+
+    @MainActor
+    func clearBadge() {
+        #if os(iOS)
+        Task {
+            try? await center.setBadgeCount(0)
+        }
         #endif
     }
 
@@ -110,11 +143,6 @@ final class NotificationService {
         content.body = body.isEmpty ? "(No content)" : body
         content.sound = .default
 
-        // Best-effort badge increment.
-        let current = UIApplication.shared.applicationIconBadgeNumber
-        content.badge = NSNumber(value: current + 1)
-
-        // Fire immediately.
         let request = UNNotificationRequest(
             identifier: "a2a.monitor.message.\(message.id)",
             content: content,
@@ -124,6 +152,10 @@ final class NotificationService {
         center.add(request) { _ in }
     }
     #endif
+}
+
+extension Notification.Name {
+    static let apnsDeviceTokenUpdated = Notification.Name("com.a2a.monitor.apnsDeviceTokenUpdated")
 }
 
 #if os(iOS)
@@ -137,7 +169,6 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        // Show as banner while the app is open.
         return [.banner, .sound, .badge]
     }
 
@@ -145,7 +176,8 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        // Future enhancement: deep-link into Messages/Sessions.
+        // Clear badge on notification tap
+        try? await center.setBadgeCount(0)
     }
 }
 #endif

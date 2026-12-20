@@ -88,6 +88,10 @@ podLabels: {}
 # Additional plain environment variables for the main server container.
 env: {}
 
+# Opt-in Agent Work Board feature flag.
+boards:
+  enabled: false
+
 # Pod security context
 podSecurityContext:
   fsGroup: 1000

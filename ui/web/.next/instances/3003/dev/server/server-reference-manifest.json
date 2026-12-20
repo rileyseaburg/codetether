@@ -1,0 +1,32 @@
+{
+  "node": {
+    "40c727464fa7fe311212d3d337b0e093e65a0543e4": {
+      "workers": {
+        "app/(auth)/login/page": {
+          "moduleId": "(action-browser)/./node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fhome%2Friley%2FA2A-Server-MCP%2Fweb%2Fsrc%2Fapp%2F(auth)%2Factions.ts%22%2C%5B%7B%22id%22%3A%2240b163f670846584c7f5510f5d21f5426cef3fdc84%22%2C%22exportedName%22%3A%22getWorkspaceSignInUrl%22%2C%22filename%22%3A%22app%2F(auth)%2Factions.ts%22%7D%2C%7B%22id%22%3A%2240c727464fa7fe311212d3d337b0e093e65a0543e4%22%2C%22exportedName%22%3A%22startWorkspaceSignIn%22%2C%22filename%22%3A%22app%2F(auth)%2Factions.ts%22%7D%5D%5D%5D&__client_imported__=true!",
+          "async": false
+        }
+      },
+      "layer": {
+        "app/(auth)/login/page": "action-browser"
+      },
+      "filename": "app/(auth)/actions.ts",
+      "exportedName": "startWorkspaceSignIn"
+    },
+    "40b163f670846584c7f5510f5d21f5426cef3fdc84": {
+      "workers": {
+        "app/(auth)/login/page": {
+          "moduleId": "(action-browser)/./node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fhome%2Friley%2FA2A-Server-MCP%2Fweb%2Fsrc%2Fapp%2F(auth)%2Factions.ts%22%2C%5B%7B%22id%22%3A%2240b163f670846584c7f5510f5d21f5426cef3fdc84%22%2C%22exportedName%22%3A%22getWorkspaceSignInUrl%22%2C%22filename%22%3A%22app%2F(auth)%2Factions.ts%22%7D%2C%7B%22id%22%3A%2240c727464fa7fe311212d3d337b0e093e65a0543e4%22%2C%22exportedName%22%3A%22startWorkspaceSignIn%22%2C%22filename%22%3A%22app%2F(auth)%2Factions.ts%22%7D%5D%5D%5D&__client_imported__=true!",
+          "async": false
+        }
+      },
+      "layer": {
+        "app/(auth)/login/page": "action-browser"
+      },
+      "filename": "app/(auth)/actions.ts",
+      "exportedName": "getWorkspaceSignInUrl"
+    }
+  },
+  "edge": {},
+  "encryptionKey": "zuA6UfUwnQeTor9BYm9xIlSKhydI1t43rEQ77TpNbzo="
+}

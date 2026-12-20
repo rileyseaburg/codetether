@@ -11,11 +11,12 @@ struct WorkSession: Codable, Identifiable, Hashable {
     var model: String?
     var title: String
     var remoteSessionId: String?
+    var externalContextId: String? = nil
     var turns: [WorkTurn]
     let createdAt: Date
 
     /// A2A worker protocol pins/resumes this client-created conversation identity.
-    var contextId: String { "ios-" + id.uuidString.lowercased() }
+    var contextId: String { externalContextId ?? ("ios-" + id.uuidString.lowercased()) }
     var currentTaskId: String? { turns.last?.taskId }
     var isRunning: Bool { turns.last.map { [.pending, .working].contains($0.status) } ?? false }
 }
@@ -27,6 +28,7 @@ struct WorkTurn: Codable, Identifiable, Hashable {
     var status: TaskStatus
     var response: String?
     var error: String?
+    var steers: [String]? = nil
 }
 
 enum WorkSessionError: LocalizedError {

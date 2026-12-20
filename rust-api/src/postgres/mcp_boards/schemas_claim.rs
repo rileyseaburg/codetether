@@ -1,0 +1,12 @@
+//! Static lease schemas. Example: `codetether_api::postgres::mcp_boards::definitions();`
+use crate::json::{self, Value};
+/// Four claim definitions; example: `assert!(codetether_api::postgres::mcp_boards::handles("ticket_claim"));`
+pub(super) fn definitions() -> Vec<Value> {
+    let Value::Array(tools) = json::parse(r#"[
+        {"name":"ticket_claim","description":"Claim a specific ticket or the next eligible board ticket. Supply exactly one of ticket and board; leases are 60..86400 seconds.","inputSchema":{"type":"object","properties":{"worker_id":{"type":"string"},"ticket":{"type":"string"},"board":{"type":"string"},"agent_name":{"type":"string"},"role":{"type":"string"},"lease_seconds":{"type":"integer"},"capabilities":{"type":"array","items":{"type":"string"}},"models_supported":{"type":"array","items":{"type":"string"}}},"required":["worker_id"],"additionalProperties":false}},
+        {"name":"ticket_heartbeat","description":"Renew a worker's ticket lease using its claim epoch.","inputSchema":{"type":"object","properties":{"ticket":{"type":"string"},"worker_id":{"type":"string"},"claim_epoch":{"type":"integer"},"lease_seconds":{"type":"integer"}},"required":["ticket","worker_id","claim_epoch"],"additionalProperties":false}},
+        {"name":"ticket_handoff","description":"Hand off a fenced claim with a summary and optional routing hints.","inputSchema":{"type":"object","properties":{"ticket":{"type":"string"},"claim_epoch":{"type":"integer"},"to_category":{"type":"string"},"summary":{"type":"string"},"target_agent_name":{"type":"string"},"required_capabilities":{"type":"array","items":{"type":"string"}},"preferred_session_id":{"type":"string"}},"required":["ticket","claim_epoch","to_category","summary"],"additionalProperties":false}},
+        {"name":"ticket_release","description":"Release a fenced claim to a ready or blocked category.","inputSchema":{"type":"object","properties":{"ticket":{"type":"string"},"claim_epoch":{"type":"integer"},"to_category":{"type":"string"},"reason":{"type":"string"}},"required":["ticket","claim_epoch","to_category"],"additionalProperties":false}}
+    ]"#).expect("static board claim schemas") else { unreachable!() };
+    tools
+}

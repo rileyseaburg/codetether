@@ -163,6 +163,20 @@ curl -X POST https://api.codetether.run/a2a/jsonrpc \
 
 ## 🚀 Quick Start
 
+### Start the local web UI
+
+The local API requires PostgreSQL. `make dev` respects an existing `DATABASE_URL` (or `A2A_DATABASE_URL`). If neither is set, it creates a dedicated local PostgreSQL 16 container using Docker, binds it to localhost, and saves the generated connection URL in the ignored root `.env`. Database data persists in a Docker volume; local container metadata lives in `.codetether/dev/`. Start Docker before the first run.
+
+With backend dependencies installed and the [web environment and HTTPS certificates configured](web/README.md#local-development), run from the repository root:
+
+```bash
+make dev
+```
+
+This starts the API and web UI. Wait for **UI ready — open on your network** and open the printed LAN URL, such as `https://192.168.50.101:3004`. Use `make dev-with-worker` to also start a local agent worker. If a port is busy, check the terminal for the selected port. You can choose a web port with `make dev WEB_PORT=3002`; configure the Keycloak redirect URI and Web Origin for the printed LAN host and port. Use `DEV_HOST=192.168.50.101` to override automatic LAN address selection.
+
+For only the UI, using the backend configured in `web/.env.local`, run `make dev-web`. No local API or database is started. Choose an available port explicitly with `make dev-web WEB_PORT=3002` if necessary.
+
 ### Build the Rust API
 
 The Python distribution and its console commands are retired. From an existing
@@ -749,8 +763,11 @@ pip install -r requirements.txt -r requirements-test.txt
 # Run tests
 pytest tests/
 
-# Start development server (Python + Next.js)
+# Start API and web UI (complete web/README.md setup first)
 make dev
+
+# Or include the local agent worker
+make dev-with-worker
 ```
 
 ## 📄 License

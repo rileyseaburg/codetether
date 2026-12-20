@@ -51,6 +51,40 @@ pub struct TrustedIssuer {
     keys_valid_until: i64,
     source: Option<PathBuf>,
 }
+
+/// Extract a verified access-token subject, deriving one only when `sub` is absent.
+///
+/// ```ignore
+/// let subject = extract_subject(claims)?;
+/// ```
+fn extract_subject(claims: &Object) -> Result<String, Error> {
+    match claims.get("sub") {
+        Some(Value::String(subject)) => {
+            if subject.is_empty() || subject.len() > 1024 || subject.chars().any(char::is_control) {
+                return Err(Error::Subject);
+            }
+            Ok(subject.clone())
+        }
+        Some(_) => Err(Error::Subject),
+        None => {
+            let identity = ["email", "preferred_username"]
+                .iter()
+                .filter_map(|key| claims.get(*key))
+                .find_map(|value| match value {
+                    Value::String(value)
+                        if !value.trim().is_empty()
+                            && value.len() <= 1024
+                            && !value.chars().any(char::is_control) => Some(value.as_str()),
+                    _ => None,
+                })
+                .ok_or(Error::Subject)?;
+            let digest = crate::hash::sha256(identity.trim().to_ascii_lowercase().as_bytes());
+            let hex: String = digest[..12].iter().map(|byte| format!("{byte:02x}")).collect();
+            Ok(format!("keycloak:{hex}"))
+        }
+    }
+}
+
 impl TrustedIssuer {
     pub(crate) fn configuration(&self) -> (&str, &str) {
         (&self.issuer, &self.policy.default_realm)
@@ -218,16 +252,48 @@ impl TrustedIssuer {
         {
             return Err(Error::Purpose);
         }
-        let Some(Value::String(subject)) = claims.get("sub") else {
-            return Err(Error::Subject);
-        };
-        if subject.is_empty() || subject.len() > 1024 || subject.chars().any(char::is_control) {
-            return Err(Error::Subject);
-        }
+        let subject = extract_subject(claims)?;
         Ok(VerifiedAccessToken {
             claims: claims.clone(),
-            subject: subject.clone(),
+            subject,
             realm,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claims(input: &str) -> Object {
+        let Value::Object(claims) = json::parse(input).unwrap() else {
+            panic!("test claims must be an object");
+        };
+        claims
+    }
+
+    #[test]
+    fn explicit_sub_is_returned_verbatim() {
+        assert_eq!(extract_subject(&claims(r#"{"sub":"user-123"}"#)), Ok("user-123".into()));
+    }
+
+    #[test]
+    fn empty_sub_fails_even_with_email() {
+        assert_eq!(extract_subject(&claims(r#"{"sub":"","email":"alice@example.com"}"#)), Err(Error::Subject));
+    }
+
+    #[test]
+    fn missing_sub_derives_subject_from_email() {
+        assert_eq!(extract_subject(&claims(r#"{"email":"Alice@example.com"}"#)), Ok("keycloak:ff8d9819fc0e12bf0d24892e".into()));
+    }
+
+    #[test]
+    fn missing_sub_derives_subject_from_preferred_username() {
+        assert_eq!(extract_subject(&claims(r#"{"preferred_username":"Alice"}"#)), Ok("keycloak:2bd806c97f0e00af1a1fc332".into()));
+    }
+
+    #[test]
+    fn missing_subject_and_identity_fails() {
+        assert_eq!(extract_subject(&claims(r#"{}"#)), Err(Error::Subject));
     }
 }

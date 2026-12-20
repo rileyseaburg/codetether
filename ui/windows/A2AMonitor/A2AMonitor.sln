@@ -1,0 +1,24 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.12.35527.113
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "A2AMonitor", "A2AMonitor\A2AMonitor.csproj", "{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Debug|ARM64 = Debug|ARM64
+		Release|x64 = Release|x64
+		Release|ARM64 = Release|ARM64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}.Debug|x64.ActiveCfg = Debug|x64
+		{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}.Debug|x64.Build.0 = Debug|x64
+		{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}.Debug|ARM64.Build.0 = Debug|ARM64
+		{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}.Release|x64.ActiveCfg = Release|x64
+		{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}.Release|x64.Build.0 = Release|x64
+		{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}.Release|ARM64.ActiveCfg = Release|ARM64
+		{B4F9E3C1-7D2A-4A9E-9F11-6C2A8E4B5D01}.Release|ARM64.Build.0 = Release|ARM64
+	EndGlobalSection
+EndGlobal

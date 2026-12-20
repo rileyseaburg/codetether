@@ -15773,6 +15773,7 @@ fn forgejo_owner_cancellation_fences_chunk_runs() {
         c.query("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at) VALUES($1,$1,'cancel-tenant',$2,'worker',NOW()+INTERVAL '1 hour')",&[Some(&id),Some(if state=="pending" {"queued"}else{state})]).unwrap();
         c.query("INSERT INTO forgejo_review_chunk_admissions(tenant_id,owner_task_id,attempt,chunk_index,task_id,run_id,request) VALUES('cancel-tenant','owner',1,$1::int,$2,$2,'{}')",&[Some(&index.to_string()),Some(&id)]).unwrap();
     }
+    c.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('worker','Worker','cancel-tenant','active'); UPDATE tasks SET worker_id='worker' WHERE id='chunk-2';").unwrap();
     let scope=Scope{tenant:"cancel-tenant",owner:"owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
     let now=Timestamp::now_naive_utc().unwrap();
     if std::env::var_os("FORGEJO_UNCLAIMED_CANCEL").is_some() {
@@ -15796,17 +15797,33 @@ fn forgejo_owner_cancellation_fences_chunk_runs() {
         assert_eq!(cancel::cancel_unclaimed(&config,&scope,1,&now,|_|Ok(())).unwrap().len(),2);
         return;
     }
+    c.query("UPDATE task_runs SET status='running' WHERE id='chunk-3'", &[]).unwrap();
+    assert!(matches!(cancel::cancel(&config,&scope,1,false,&now,|_|Ok(())),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT count(*)::text FROM execution_cancellation_requests", &[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.query("UPDATE task_runs SET status='completed' WHERE id='chunk-3'", &[]).unwrap();
     let mut calls=0;
     assert!(matches!(cancel::cancel(&config,&scope,1,false,&now,|_|{calls+=1;if calls>4 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
     assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-1'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
     assert_eq!(c.query("SELECT state FROM forgejo_review_decisions",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
     assert!(matches!(cancel::cancel(&config,&scope,2,false,&now,|_|Ok(())),Err(Error::Conflict)));
     assert_eq!(cancel::cancel(&config,&scope,1,true,&now,|_|Ok(())).unwrap().len(),2);
+    assert!(matches!(codetether_api::postgres::forgejo_owner_progress::load(&config,&scope,1,|_|Ok(())).unwrap(),codetether_api::postgres::forgejo_owner_progress::Progress::CancellingChunks));
     assert_eq!(c.query("SELECT status,metadata->>'review_chunks_cancelled_attempt' FROM tasks WHERE id='owner'",&[]).unwrap().rows,vec![vec![Some("working".into()),Some("1".into())]]);
-    assert_eq!(c.query("SELECT id,status,lease_owner,lease_expires_at::text FROM task_runs WHERE id!='chunk-3' ORDER BY id",&[]).unwrap().rows,vec![
-        vec![Some("chunk-1".into()),Some("cancelled".into()),None,None],
-        vec![Some("chunk-2".into()),Some("cancelled".into()),None,None],
-    ]);
+    assert_eq!(c.query("SELECT status,lease_owner,(lease_expires_at IS NOT NULL)::text FROM task_runs WHERE id='chunk-2'",&[]).unwrap().rows,
+        vec![vec![Some("running".into()),Some("worker".into()),Some("true".into())]]);
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-2'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
+    cancel::cancel(&config,&scope,1,false,&now,|_|Ok(())).unwrap();
+    cancel::cancel(&config,&scope,1,false,&now,|_|Ok(())).unwrap();
+    assert_eq!(c.query("SELECT count(*)::text FROM execution_cancellation_requests",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='owner'",&[]).unwrap().rows,vec![vec![Some("working".into())]]);
+    assert!(matches!(codetether_api::postgres::forgejo_owner_progress::load(&config,&scope,1,|_|Ok(())).unwrap(),codetether_api::postgres::forgejo_owner_progress::Progress::Cancelling));
+    let provider=codetether_api::forgejo::client::Client::new("127.0.0.1:1".parse().unwrap(),"fixture-token","owner/repo",1).unwrap();
+    assert!(matches!(codetether_api::postgres::forgejo_owner_delivery::deliver(&config,&scope,1,&provider,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(codetether_api::postgres::forgejo_owner_finish::finish(&config,&scope,1,&provider,|_|Ok(())),Err(Error::Conflict)));
+    let request=c.query("SELECT id FROM execution_cancellation_requests WHERE task_id='chunk-2'",&[]).unwrap().rows[0][0].clone().unwrap();
+    let worker=codetether_api::conversations::worker_sync::WorkerIdentity{id:"worker".into(),tenant:"cancel-tenant".into()};
+    codetether_api::postgres::execution_finish::acknowledge_cancellation(&config,&worker,"chunk-2","chunk-2",&request,&now).unwrap();
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-2'",&[]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
     assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-3'",&[]).unwrap().rows,vec![vec![Some("completed".into())]]);
     assert_eq!(cancel::cancel(&config,&scope,1,false,&now,|_|Ok(())).unwrap().len(),2);
     assert_eq!(cancel::cancel(&config,&scope,1,false,&now,|_|Ok(())).unwrap().len(),2);

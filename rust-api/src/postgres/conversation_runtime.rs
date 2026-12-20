@@ -77,6 +77,13 @@ impl<A: Authenticate> Runtime<A> {
             };
             return Some(super::worker_events::handle(request, &identity, &self.database, &self.workers, now));
         }
+        if super::board_events_http::recognizes(request.path()) {
+            let identity = match self.authentication.authenticate(request) {
+                Ok(identity) => identity,
+                Err(error) => return Some(failure(error).into()),
+            };
+            return Some(super::board_events_http::handle(request, &identity, super::loop_http::Services { database: &self.database, opa: &self.opa, roles: &self.roles }, super::board_events_http::shared_streams()));
+        }
         self.handle(request, now).map(Into::into)
     }
 
@@ -309,6 +316,36 @@ impl<A: Authenticate> Runtime<A> {
         if super::okr::recognizes(path) {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             return Some(super::okr::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
+        }
+        if super::boards::http::recognizes(path) {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            return Some(super::boards::http::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
+        }
+        if super::tickets::http::recognizes(path) {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            return Some(super::tickets::http::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
+        }
+        if super::ticket_claim::http::recognizes(path) {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            return Some(super::ticket_claim::http::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
+        }
+        if super::ticket_dispatch::prompt_http::recognizes(path) {
+            let identity = match self.authentication.authenticate(request) { Ok(v) => v, Err(e) => return Some(failure(e)) };
+            return Some(super::ticket_dispatch::prompt_http::handle(request, &identity, super::ticket_dispatch::http::DispatchServices {
+                database: &self.database, opa: &self.opa, roles: &self.roles, routing: &self.routing, workers: &self.workers,
+                publisher: |task: &crate::execution::AgentTask| self.execution_publisher.publish(task),
+            }, now));
+        }
+        if super::ticket_dispatch::http::recognizes(path) {
+            let identity = match self.authentication.authenticate(request) { Ok(v) => v, Err(e) => return Some(failure(e)) };
+            return Some(super::ticket_dispatch::http::handle(request, &identity, super::ticket_dispatch::http::DispatchServices {
+                database: &self.database, opa: &self.opa, roles: &self.roles, routing: &self.routing, workers: &self.workers,
+                publisher: |task: &crate::execution::AgentTask| self.execution_publisher.publish(task),
+            }, now));
+        }
+        if super::ticket_forgejo::http::recognizes(path) {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            return Some(super::ticket_forgejo::http::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }
         if super::email_debug::recognizes(path) {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};

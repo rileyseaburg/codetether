@@ -70,19 +70,49 @@ struct LoginView: View {
     // MARK: - Login Form Card
 
     private var loginFormCard: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 18) {
+            keycloakSSOButton
+            dividerView
             emailField
             passwordField
             rememberMeToggle
             signInButton
-            dividerView
             guestButton
             guestModeNote
         }
-        .padding(28)
+        .padding(24)
         .background(loginCardBackground)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 20)
         .frame(maxWidth: 420)
+    }
+
+    private var keycloakSSOButton: some View {
+        Button(action: signInWithKeycloak) {
+            HStack(spacing: 10) {
+                if isLoading {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                } else {
+                    Image(systemName: "person.badge.key.fill")
+                    Text("Sign in with Keycloak")
+                        .font(.headline)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(
+                LinearGradient(
+                    colors: [Color(red: 0.0, green: 0.62, blue: 0.88), Color(red: 0.36, green: 0.32, blue: 0.92)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .foregroundColor(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .disabled(isLoading)
+        .accessibilityLabel("Sign in with Keycloak")
+        .accessibilityHint("Opens secure Quantum Forge single sign-on in the system browser")
+        .accessibilityIdentifier("auth.keycloakSignIn")
     }
 
     private var loginCardBackground: some View {
@@ -283,6 +313,25 @@ struct LoginView: View {
     private func cleanServerURL(_ url: String) -> String {
         url.replacingOccurrences(of: "http://", with: "")
            .replacingOccurrences(of: "https://", with: "")
+    }
+
+    private func signInWithKeycloak() {
+        isLoading = true
+        errorMessage = nil
+        authService.updateBaseURL(serverURL)
+
+        Task { @MainActor in
+            defer { isLoading = false }
+            do {
+                try await authService.signInWithKeycloak()
+            } catch let error as AuthError {
+                errorMessage = error.errorDescription
+                showError = true
+            } catch {
+                errorMessage = error.localizedDescription
+                showError = true
+            }
+        }
     }
 
     private func login() {

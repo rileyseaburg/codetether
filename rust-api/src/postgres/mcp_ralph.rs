@@ -29,7 +29,8 @@ pub fn invoke<A>(
     let Some(Value::String(name)) = call.params.get("name") else {
         return None;
     };
-    if crate::marketing::spotless::access::permission(name).is_err() && !matches!(
+    if crate::marketing::spotless::access::permission(name).is_err()
+        && !(super::boards::enabled() && super::mcp_boards::handles(name.as_str())) && !matches!(
         name.as_str(),
         "ralph_get_run"
             | "ralph_list_runs"
@@ -175,6 +176,9 @@ pub fn invoke<A>(
                     roles: &runtime.roles,
                 },
             );
+        }
+        if super::boards::enabled() && super::mcp_boards::handles(name.as_str()) {
+            return super::mcp_boards::invoke(name.as_str(), args, &Verified(user), Services { database: &runtime.database, opa: &runtime.opa, roles: &runtime.roles });
         }
         let target = target(name, args)?;
         let request = Request {
@@ -440,6 +444,7 @@ fn definitions() -> Value {
         entries.push(crate::mcp::agent_card::definition());
         entries.extend(super::mcp_registry::definitions());
         entries.push(super::mcp_agent_discovery::definition());
+        if super::boards::enabled() { entries.extend(super::mcp_boards::definitions()); }
     }
     tools
 }

@@ -18,61 +18,65 @@ extension Color {
         let error = Color(red: 0.86, green: 0.21, blue: 0.27)       // red
         let info = Color(red: 0.13, green: 0.59, blue: 0.95)        // blue
         
-        let background = Color(red: 0.06, green: 0.06, blue: 0.1)
-        let surface = Color.white.opacity(0.08)
-        let surfaceLight = Color.white.opacity(0.12)
+        let background = Color(red: 0.04, green: 0.04, blue: 0.06)
+        let surface = Color(red: 0.09, green: 0.09, blue: 0.13)
+        let surfaceLight = Color(red: 0.13, green: 0.13, blue: 0.18)
         
         let textPrimary = Color.white
-        let textSecondary = Color.white.opacity(0.7)
-        let textMuted = Color.white.opacity(0.5)
+        let textSecondary = Color.white.opacity(0.84)
+        let textMuted = Color.white.opacity(0.68)
     }
 }
 
 // MARK: - Liquid Gradient Background
 
 struct LiquidGradientBackground: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var animateGradient = false
     
     var body: some View {
         ZStack {
-            // Base gradient
+            // High-contrast obsidian base (Instagram-inspired dark canvas for WCAG AA readability)
             LinearGradient(
                 colors: [
-                    Color.liquidGlass.primary,
-                    Color.liquidGlass.secondary,
-                    Color.liquidGlass.primary.opacity(0.8)
+                    Color(red: 0.04, green: 0.04, blue: 0.07),
+                    Color(red: 0.07, green: 0.06, blue: 0.12),
+                    Color(red: 0.04, green: 0.05, blue: 0.08)
                 ],
-                startPoint: animateGradient ? .topLeading : .bottomLeading,
-                endPoint: animateGradient ? .bottomTrailing : .topTrailing
+                startPoint: animateGradient && !reduceMotion ? .topLeading : .bottomLeading,
+                endPoint: animateGradient && !reduceMotion ? .bottomTrailing : .topTrailing
             )
             
-            // Animated orbs
-            GeometryReader { geometry in
-                ForEach(0..<3) { index in
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    Color.liquidGlass.accent.opacity(0.3),
-                                    Color.clear
-                                ],
-                                center: .center,
-                                startRadius: 0,
-                                endRadius: 200
+            if !reduceMotion {
+                GeometryReader { _ in
+                    ForEach(0..<2, id: \.self) { index in
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [
+                                        (index == 0 ? Color.liquidGlass.accent : Color.liquidGlass.primary).opacity(0.16),
+                                        Color.clear
+                                    ],
+                                    center: .center,
+                                    startRadius: 0,
+                                    endRadius: 220
+                                )
                             )
-                        )
-                        .frame(width: 400, height: 400)
-                        .offset(
-                            x: animateGradient ? CGFloat(index * 100) : CGFloat(index * -100),
-                            y: animateGradient ? CGFloat(index * 50) : CGFloat(index * -50)
-                        )
-                        .blur(radius: 60)
+                            .frame(width: 420, height: 420)
+                            .offset(
+                                x: animateGradient ? CGFloat(index * 110) : CGFloat(index * -90),
+                                y: animateGradient ? CGFloat(index * 60) : CGFloat(index * -40)
+                            )
+                            .blur(radius: 70)
+                    }
                 }
             }
         }
         .ignoresSafeArea()
+        .accessibilityHidden(true)
         .onAppear {
-            withAnimation(.easeInOut(duration: 8).repeatForever(autoreverses: true)) {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 10).repeatForever(autoreverses: true)) {
                 animateGradient.toggle()
             }
         }
