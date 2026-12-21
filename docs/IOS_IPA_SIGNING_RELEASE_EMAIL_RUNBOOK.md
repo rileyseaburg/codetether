@@ -195,6 +195,31 @@ xcrun devicectl device process launch --device <exact-device-id> <bundle-id> \
 
 Verify receipt outcomes, device/bundle/build and the running process. Do not assume data preservation merely from a successful install; state that no uninstall/reset was performed. If unavailable, retain the failure and deliver the HTTPS install link. A physical install/launch is not a signed-in, end-to-end functional test. Never enter device passcodes or user login credentials.
 
+### Direct Linux-to-Mac-to-iPhone workflow (A2A Monitor)
+
+When shipping an iterative A2A Monitor (`com.a2a.monitor`) build directly to a reachable paired iPhone without cutting an OTA/SendGrid email release:
+
+1. **Bump the build number** in `ui/swift/A2AMonitor/Info.plist` (`CFBundleVersion`).
+2. **Sync sources, tests, config, and the test fixture** to `mac:~/a2amonitor-login-20261005/`:
+   ```bash
+   rsync -av --delete ui/swift/A2AMonitor/Sources/ mac:~/a2amonitor-login-20261005/Sources/
+   rsync -av --delete ui/swift/A2AMonitor/Tests/ mac:~/a2amonitor-login-20261005/Tests/
+   scp ui/swift/A2AMonitor/Info.plist ui/swift/A2AMonitor/project.yml mac:~/a2amonitor-login-20261005/
+   scp ui/task-activity.json mac:~/a2amonitor-login-20261005/task-activity.json
+   ```
+   On the Mac copy of `project.yml`, rewrite `../../task-activity.json` to `task-activity.json` before running `/opt/homebrew/bin/xcodegen generate`.
+3. **Run focused simulator unit tests and the unsigned device build** on `mac`:
+   - Pass `-resultBundlePath /tmp/a2a-b<BUILD>-*.xcresult` rather than `evidence/...`. On this Mac, `evidence/` symlinks to a NAS SMB mount where `xcodebuild` can exit `73` cleaning up `.xcresult/Staging/1_Test/Diagnostics` even after `** TEST SUCCEEDED **`.
+   - Build `generic/platform=iOS` (`Debug`, `CODE_SIGNING_ALLOWED=NO PROVISIONING_PROFILE_SPECIFIER=`) using `-clonedSourcePackagesDirPath "$HOME/a2amonitor-login-20261005/SourcePackages" -disableAutomaticPackageResolution -skipPackageUpdates`.
+4. **Sign in an isolated temporary keychain** by piping Vault material over SSH stdin (never printing secrets):
+   ```bash
+   vault kv get -format=json secret/codetether/ios-signing/distribution-6JF3S3B8MP \
+     | jq -c '.data.data + {buildNumber: <BUILD>}' \
+     | ssh -o BatchMode=yes mac '/opt/homebrew/bin/node ~/a2amonitor-login-20261005/sign_ios_vault_on_mac.cjs'
+   ```
+   Confirm the JSON report includes `"isolatedKeychain":true` and `"temporaryKeysRemoved":true`.
+5. **Install in-place, verify `bundleVersion`, and launch** on the paired iPhone via CoreDevice (`xcrun devicectl device install app`, `device info apps`, `device process launch` against `~/a2amonitor-login-20261005/adhoc-stage-<BUILD>/Payload/A2AMonitor.app`).
+
 ## 11. Email the verified release through SendGrid
 
 Use `scripts/send_ipa_release_email.cjs` for another app as well. This helper is configuration-driven, unlike the older build-2-only `send_ios_build_email.cjs`.

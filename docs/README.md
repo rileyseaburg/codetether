@@ -76,3 +76,4 @@ pip install -r ../../requirements-docs.txt
 - [Agent Work Board ADR](adr/0001-agent-work-board-and-forgejo-integration.md)
 - [Agent Work Board TRD](trd/agent-work-board-forgejo.md)
 - [Task progress across Project Bus](trd/task-project-bus.md)
+- [iOS IPA signing, OTA release, and device install runbook](IOS_IPA_SIGNING_RELEASE_EMAIL_RUNBOOK.md)

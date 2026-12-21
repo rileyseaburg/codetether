@@ -175,6 +175,8 @@ swift build
 open Package.swift
 ```
 
+For iOS device builds, isolated Vault Ad Hoc signing, CoreDevice installation, and OTA/email releases, see [IOS_IPA_SIGNING_RELEASE_EMAIL_RUNBOOK.md](../../../docs/IOS_IPA_SIGNING_RELEASE_EMAIL_RUNBOOK.md) and [APP_API_CONTRACT.md](APP_API_CONTRACT.md).
+
 ## Configuration
 
 Set the API base URL in `A2AClient`:
