@@ -5,6 +5,80 @@ const path = require('node:path');
 const http = require('node:http');
 const root = path.resolve(__dirname, '..');
 
+// The worker CLI accepts a single bearer at startup. Keep short-lived JWT-SVIDs
+// in the supervisor and refresh on demand without interrupting running tasks.
+function spireCredentials(env, run = require('node:util').promisify(require('node:child_process').execFile),
+    clock = () => Date.now() / 1000) {
+    for (const key of ['SPIRE_AGENT_BIN', 'SPIRE_AGENT_SOCKET', 'SPIFFE_EXPECTED_ID',
+        'SPIFFE_AUDIENCE', 'CODETETHER_WORKER_ID', 'SPIFFE_BUNDLE_FILE']) {
+        if (!env[key]) throw new Error('Missing development worker setting: ' + key);
+    }
+    let current, expires = 0, pending;
+    async function refresh() {
+        const { stdout } = await run(env.SPIRE_AGENT_BIN, ['api', 'fetch', 'jwt',
+            '-socketPath', env.SPIRE_AGENT_SOCKET, '-audience', env.SPIFFE_AUDIENCE, '-output', 'json'],
+            { timeout: 8000, encoding: 'utf8', env: { PATH: env.PATH } });
+        const token = [JSON.parse(stdout)].flat().flatMap(entry => entry.svids || [])
+            .find(s => s.spiffe_id === env.SPIFFE_EXPECTED_ID)?.svid;
+        if (!token) throw new Error('No matching workload identity');
+        // The API verifies the signature, audience and binding. exp only controls caching.
+        const { exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+        if (!Number.isSafeInteger(exp) || exp <= clock()) throw new Error('Expired workload identity');
+        current = token;
+        expires = exp;
+        return token;
+    }
+    return async () => {
+        if (expires > clock() + 60) return current;
+        pending ??= refresh().finally(() => { pending = undefined; });
+        return pending;
+    };
+}
+
+async function workerRelay(origin, credentials, signal, log = () => {}) {
+    const api = new URL(origin);
+    if (api.protocol !== 'http:' || api.hostname !== '127.0.0.1' || !api.port)
+        throw new Error('Worker requires a loopback development API.');
+    await credentials();
+    const token = require('node:crypto').randomBytes(32).toString('hex');
+    const server = http.createServer(async (req, res) => {
+        if (req.headers.authorization !== 'Bearer ' + token || !req.url.startsWith('/v1/')) {
+            res.writeHead(401).end();
+            return;
+        }
+        try {
+            const bearer = await credentials();
+            if (res.destroyed || signal.aborted) return;
+            const headers = { ...req.headers, host: api.host, connection: 'close', authorization: 'Bearer ' + bearer };
+            delete headers.cookie;
+            const upstream = http.request({ hostname: api.hostname, port: api.port, path: req.url,
+                method: req.method, headers, agent: false }, reply => {
+                const status = reply.statusCode;
+                if (req.url.startsWith('/v1/worker/tasks/stream?') || req.url === '/v1/agent/workers/register')
+                    log('Worker ' + req.url.split('?')[0] + ' returned HTTP ' + status + '\n');
+                res.writeHead(status, reply.headers);
+                reply.on('error', () => res.destroy());
+                reply.pipe(res);
+            });
+            upstream.on('error', () => res.headersSent ? res.destroy() : res.writeHead(502).end());
+            res.on('close', () => upstream.destroy());
+            req.pipe(upstream);
+        } catch {
+            log('Unable to authenticate the development worker through SPIRE.\n');
+            res.writeHead(503).end();
+        }
+    });
+    await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+    });
+    const relay = { origin: 'http://127.0.0.1:' + server.address().port, token };
+    const close = () => { server.close(); server.closeAllConnections(); };
+    if (signal.aborted) close();
+    else signal.addEventListener('abort', close, { once: true });
+    return relay;
+}
+
 // A bound socket is not proof that the native application's HTTP loop is serving.
 function probeApi(origin, { signal, timeout = 1000 } = {}) {
     let url;
@@ -102,11 +176,17 @@ function supervise(apiCommand, apiArgs, uiCommand, uiArgs, options = {}) {
             clearTimeout(timer);
             log(`API serving at ${origin}; starting UI.\n`);
             if (options.worker) {
+                const relay = options.worker.credentials
+                    ? await workerRelay(origin, options.worker.credentials, startup.signal, log)
+                    : null;
+                if (stopping) return;
+                log('Starting development worker ' + options.worker.name + (relay ? ' with SPIRE authentication' : '') + '.\n');
                 start(options.worker.command, [
-                    'worker', '--server', origin, '--codebases', '.',
+                    'worker', '--server', relay?.origin || origin, '--codebases', '.',
                     '--auto-approve', 'safe', '--name', options.worker.name,
+                    '--hostname', '127.0.0.1',
                     '--port', env.WORKER_PORT || env.CODETETHER_WORKER_PORT || '18889',
-                ], env, 'inherit');
+                ], relay ? { ...env, CODETETHER_TOKEN: relay.token } : env, 'inherit');
             }
             ui = start(uiCommand, uiArgs, {
                 ...env,
@@ -129,7 +209,10 @@ function supervise(apiCommand, apiArgs, uiCommand, uiArgs, options = {}) {
                 if (!match) continue;
                 if (Number(match[2]) < 1 || Number(match[2]) > 65535) return finish(1);
                 checking = true;
-                startDependents(match[1]).catch(() => { log('API liveness check failed.\n'); finish(1); });
+                startDependents(match[1]).catch(() => {
+                    log(options.worker?.credentials ? 'Development worker startup failed. Check SPIRE socket, audience and expected identity.\n' : 'API liveness check failed.\n');
+                    finish(1);
+                });
                 break;
             }
             if (buffer.length > 16384) { log('Invalid API startup output.\n'); finish(1); }
@@ -160,6 +243,9 @@ async function main() {
             throw new Error('Set CODETETHER_RUST_BIN to an executable CodeTether worker binary.');
         }
         worker = { command, name: process.env.WORKER_NAME || 'local-worker' };
+        if (process.env.SPIRE_AGENT_SOCKET || process.env.SPIRE_AGENT_BIN) {
+            worker.credentials = spireCredentials(process.env);
+        }
     }
     // Validate configuration before spending time compiling or opening the UI.
     for (const name of ['KEYCLOAK_ISSUER', 'KEYCLOAK_REALM', 'KEYCLOAK_AUDIENCE',
@@ -183,6 +269,6 @@ async function main() {
             env: { ...process.env, CODETETHER_POLICY_DATA_FILE: process.env.CODETETHER_POLICY_DATA_FILE || path.join(root, 'policies/data.json') },
         });
 }
-module.exports = { supervise, probeApi };
+module.exports = { supervise, probeApi, spireCredentials, workerRelay };
 if (require.main === module) main().then(code => { process.exitCode = code; })
     .catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -1,7 +1,46 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { supervise, probeApi } = require('../scripts/dev-rust.cjs');
+const { supervise, probeApi, workerRelay, spireCredentials } = require('../scripts/dev-rust.cjs');
+
+test('SPIRE selects only the bound identity, refreshes before expiry and fails closed', async () => {
+    let now = 1000;
+    const env = { SPIFFE_EXPECTED_ID: 'spiffe://test/worker', SPIFFE_AUDIENCE: 'local',
+        SPIRE_AGENT_BIN: 'agent', SPIRE_AGENT_SOCKET: '/socket', CODETETHER_WORKER_ID: 'worker', SPIFFE_BUNDLE_FILE: '/bundle' };
+    const fetch = async () => ({ stdout: JSON.stringify({ svids: [
+        { spiffe_id: 'other', svid: 'wrong' },
+        { spiffe_id: env.SPIFFE_EXPECTED_ID, svid: 'test.' + Buffer.from(JSON.stringify({ exp: now + 300 })).toString('base64url') + '.test' },
+    ] }) });
+    const credentials = spireCredentials(env, fetch, () => now);
+    const first = await credentials();
+    now += 30;
+    assert.equal(await credentials(), first);
+    now += 240;
+    assert.notEqual(await credentials(), first);
+    await assert.rejects(spireCredentials({ ...env, SPIFFE_EXPECTED_ID: 'unbound' }, fetch)());
+})
+
+test('only the worker can reach the loopback relay and the API receives the current credential', async () => {
+    const http = require('node:http');
+    const received = [];
+    const api = http.createServer((req, res) => {
+        received.push([req.url, req.headers.authorization]);
+        res.end('ok');
+    });
+    await new Promise(resolve => api.listen(0, '127.0.0.1', resolve));
+    const signal = new AbortController();
+    try {
+        const relay = await workerRelay('http://127.0.0.1:' + api.address().port, async () => 'fixture', signal.signal);
+        const url = relay.origin + '/v1/worker/tasks/stream?worker_id=test';
+        assert.equal((await fetch(url)).status, 401);
+        const response = await fetch(url, { headers: { Authorization: 'Bearer ' + relay.token } });
+        assert.equal(await response.text(), 'ok');
+        assert.deepEqual(received, [['/v1/worker/tasks/stream?worker_id=test', 'Bearer fixture']]);
+    } finally {
+        signal.abort();
+        api.close();
+    }
+})
 
 const alive = 'setInterval(() => {}, 1000);';
 const ready = 'process.stderr.write("Rust API listening on http://127.0.0.1:41234; full-system readiness remains unavailable\\n");';
@@ -65,7 +104,8 @@ for (const failing of ['worker', 'ui']) {
             });
         assert.equal(result, failing === 'worker' ? 8 : 7);
         assert.deepEqual(workerArgs, ['worker', '--server', 'http://127.0.0.1:41234',
-            '--codebases', '.', '--auto-approve', 'safe', '--name', 'test worker']);
+            '--codebases', '.', '--auto-approve', 'safe', '--name', 'test worker',
+            '--hostname', '127.0.0.1', '--port', '18889']);
         assert.equal(children.length, 3);
         assert.equal(children[0].signalCode, 'SIGTERM');
         assert.equal(children[failing === 'worker' ? 2 : 1].signalCode, 'SIGTERM');
