@@ -285,3 +285,5 @@ web/**/*.bak
 
 # Local CodeTether state, worktrees, diagnostics, and evidence
 .codetether*
+/ui/web/.next*
+
