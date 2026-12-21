@@ -57,7 +57,7 @@ export function TicketDetailDrawer({ ticket, fetcher, onClose, boardWorkspaceId,
       <section><h3 className="font-semibold">Description</h3><p className="whitespace-pre-wrap">{shown.description || 'No description.'}</p></section>
       <section><h3 className="font-semibold">Acceptance criteria</h3><ul className="list-inside list-disc">{shown.acceptance_criteria.map((criterion, i) => <li key={i}>{criterion}</li>)}</ul></section>
       <TicketRuntimePanel ticket={shown} fetcher={fetcher} boardWorkspaceId={boardWorkspaceId} agents={agents} workers={workers} workspaces={workspaces} onUpdated={() => { void getTicket(fetcher, shown.id).then(value => setDetail(value)).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Could not reload ticket.')).finally(() => onTicketChanged?.()) }} />
-      <ForgejoPanel links={shown.forgejo_links ?? []} /><ExecutionRunsPanel links={shown.task_links ?? []} />
+      <ForgejoPanel links={shown.forgejo_links ?? []} /><ExecutionRunsPanel links={shown.task_links ?? []} activeTaskId={shown.active_task_id} />
       <section><h3 className="font-semibold">Comments</h3>
         {!shown.comments?.length && <p>No comments yet.</p>}
         <ol className="space-y-3">{shown.comments?.map(comment => <li key={comment.id} className="rounded border p-3"><p className="text-sm">{comment.author_id} · {comment.comment_kind} · <time dateTime={comment.created_at}>{comment.created_at}</time></p><p className="whitespace-pre-wrap">{comment.body}</p></li>)}</ol>

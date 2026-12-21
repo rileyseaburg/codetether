@@ -8,7 +8,7 @@ interface OperationalStatusProps {
   token: string
 }
 
-type Readiness = 'Checking…' | 'Ready' | 'Not ready' | 'Unavailable'
+type Readiness = 'Checking…' | 'Ready' | 'Not ready' | 'Not ready (cutover incomplete)' | 'Unavailable'
 
 export function OperationalStatus({ apiBase, token }: OperationalStatusProps) {
   const [workers, setWorkers] = useState<number | 'Checking…' | 'Unavailable'>(
@@ -42,6 +42,17 @@ export function OperationalStatus({ apiBase, token }: OperationalStatusProps) {
 
     async function checkReadiness() {
       try {
+        if (apiBase === '/api/dev-backend') {
+          const response = await fetch('/api/dev-readiness', options)
+          const data = response.ok ? await response.json() : null
+          if (controller.signal.aborted) return
+          if (data?.status === 'ready') setReadiness('Ready')
+          else if (data?.status === 'not_ready') {
+            setReadiness(data.reason === 'application_cutover_incomplete'
+              ? 'Not ready (cutover incomplete)' : 'Not ready')
+          } else setReadiness('Unavailable')
+          return
+        }
         const response = await fetch(`${apiBase}/health/ready`, options)
         if (!controller.signal.aborted) {
           setReadiness(

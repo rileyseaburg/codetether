@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { API_URL, Workspace, Session } from '../types'
+import { useSession } from 'next-auth/react'
+import { useTenantApi } from '@/hooks/useTenantApi'
+import { watchWorkspaceEvents } from '@/lib/workspace-stream'
+import type { Workspace, Session } from '../types'
 
 export interface RLMStep {
     id: string
@@ -23,10 +26,6 @@ interface Props {
     onIdle: () => void
 }
 
-const BACKOFF_MIN = 1000
-const BACKOFF_MAX = 30000
-const MAX_RECONNECT_ATTEMPTS = 10
-
 // Note: RLM steps/stats are only populated from explicit RLM tool events (part.tool with tool_name='rlm',
 // or rlm.step/rlm.stats/rlm.routing events), NOT from parsing text deltas which could be any tool output.
 
@@ -36,9 +35,8 @@ export function useSessionStream({ selectedWorkspace, selectedWorkspaceMeta, sel
     const [liveDraft, setLiveDraft] = useState('')
     const [rlmSteps, setRlmSteps] = useState<RLMStep[]>([])
     const [rlmStats, setRlmStats] = useState<RLMStats>({ tokens: 0, chunks: 0, subcalls: { completed: 0, total: 0 } })
-    const esRef = useRef<EventSource | null>(null)
-    const attempts = useRef(0)
-    const timeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const { data: session } = useSession()
+    const { apiUrl, tenantId } = useTenantApi()
     // Use ref for onIdle to prevent infinite reconnection loops when callback changes
     const onIdleRef = useRef(onIdle)
     onIdleRef.current = onIdle
@@ -49,43 +47,16 @@ export function useSessionStream({ selectedWorkspace, selectedWorkspaceMeta, sel
     }, [])
 
     useEffect(() => {
-        esRef.current?.close()
-        if (timeout.current) clearTimeout(timeout.current)
         setStreamConnected(false); setStreamStatus(''); setLiveDraft('')
-        attempts.current = 0
         if (!selectedWorkspace || !selectedSession || !selectedWorkspaceMeta) return
         if (!selectedWorkspaceMeta.worker_id && !selectedWorkspaceMeta.agent_port) { setStreamStatus('Unavailable'); return }
 
+        const controller = new AbortController()
         const connect = () => {
-            // Handle relative API URLs by resolving against window.location
-            const baseApiUrl = API_URL.startsWith('/') ? `${window.location.origin}${API_URL}` : API_URL
-            const es = new EventSource(`${baseApiUrl}/v1/agent/workspaces/${selectedWorkspace}/events`)
-            esRef.current = es
-
-            es.onopen = () => {
-                attempts.current = 0
-                setStreamConnected(true)
-                setStreamStatus('Live')
-            }
-
-            es.onerror = (err) => {
-                console.error('EventSource error:', err)
-                setStreamConnected(false)
-                setStreamStatus('Disconnected')
-                es.close()
-                // Stop reconnecting after max attempts
-                if (attempts.current >= MAX_RECONNECT_ATTEMPTS) {
-                    setStreamStatus('Connection failed - max retries exceeded')
-                    return
-                }
-                const delay = Math.min(BACKOFF_MIN * Math.pow(2, attempts.current), BACKOFF_MAX)
-                attempts.current++
-                timeout.current = setTimeout(connect, delay)
-            }
-
-            const handler = (e: MessageEvent) => {
+            const handler = (event: string, data: string) => {
+                if (!['status', 'idle', 'message', 'part.text', 'part.tool', 'rlm.routing'].includes(event)) return
                 // Handle NDJSON (newline-delimited JSON) - multiple events can arrive in one message
-                const lines = (e.data || '').split('\n').filter((line: string) => line.trim())
+                const lines = data.split('\n').filter(line => line.trim())
 
                 for (const line of lines) {
                     try {
@@ -246,17 +217,23 @@ export function useSessionStream({ selectedWorkspace, selectedWorkspaceMeta, sel
                     console.error('Failed to process event:', err)
                 }
             }
-                ;['status', 'idle', 'message', 'part.text', 'part.tool', 'rlm.routing'].forEach((e) => es.addEventListener(e, handler))
+            void watchWorkspaceEvents({
+                apiUrl, tenantId, workspaceId: selectedWorkspace,
+                accessToken: session?.accessToken, signal: controller.signal,
+                onEvent: handler,
+                onConnection: live => {
+                    setStreamConnected(live)
+                    setStreamStatus(live ? 'Live' : 'Disconnected')
+                },
+                onRetriesExhausted: () => setStreamStatus('Connection failed - max retries exceeded'),
+            })
         }
 
         connect()
 
-        return () => {
-            esRef.current?.close()
-            if (timeout.current) clearTimeout(timeout.current)
-        }
+        return () => controller.abort()
         // onIdle is accessed via ref, so not needed in deps
-    }, [selectedWorkspace, selectedWorkspaceMeta, selectedSession])
+    }, [selectedWorkspace, selectedWorkspaceMeta, selectedSession, apiUrl, tenantId, session?.accessToken, clearRLMState])
 
     return {
         streamConnected,

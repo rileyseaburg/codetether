@@ -1,5 +1,5 @@
 const React = require('react')
-const { cleanup, render, screen, fireEvent } = require('@testing-library/react')
+const { cleanup, render, renderHook, screen, fireEvent, waitFor } = require('@testing-library/react')
 const { ReadableStream } = require('node:stream/web')
 const { TextDecoder, TextEncoder } = require('node:util')
 jest.mock('next-auth/react', () => ({ useSession: jest.fn(), signOut: jest.fn() }))
@@ -10,8 +10,12 @@ const base = '/api/dev-backend'
 process.env.NEXT_PUBLIC_API_URL = base
 const Banner = require('@/components/TenantStatusBanner').default
 const Admin = require('@/app/(dashboard)/dashboard/admin/users/page').default
+const { TicketRuntimePanel } = require('@/app/(dashboard)/dashboard/boards/[boardKey]/components/TicketRuntimePanel')
+const { ExecutionRunsPanel } = require('@/app/(dashboard)/dashboard/boards/[boardKey]/components/ExecutionRunsPanel')
 const Output = require('@/app/(dashboard)/dashboard/output/page').default
 const { watchWorkspaceEvents } = require('@/lib/workspace-stream')
+const { useSessionStream } = require('@/app/(dashboard)/dashboard/sessions/hooks/useSessionStream')
+const { OperationalStatus } = require('@/app/(dashboard)/dashboard/admin/OperationalStatus')
 const json = (data, status = 200) => ({ ok: status === 200, status, json: async () => data })
 
 beforeEach(() => {
@@ -24,6 +28,72 @@ beforeEach(() => {
   useTenantApi.mockReturnValue({ apiUrl: base, tenantFetch: async () => ({ data: [{ id: 'one two' }] }) })
 })
 afterEach(cleanup)
+
+test('only the current dispatch is shown as the execution, with earlier links in history', () => {
+  const links = ['first', 'second'].map((id, i) => ({
+    id, task_id: id, claim_epoch: i + 1, role: 'implement', status: 'queued',
+  }))
+  render(React.createElement(ExecutionRunsPanel, { links, activeTaskId: 'second' }))
+  expect(screen.getByText(/second \/ /)).toBeVisible()
+  expect(screen.getByText(/first \/ /)).not.toBeVisible()
+  fireEvent.click(screen.getByText(/Earlier dispatches/))
+  expect(screen.getByText(/first \/ /)).toBeVisible()
+})
+
+test('session events omit cookies and ignore idle events from other sessions', async () => {
+  global.TextDecoder = TextDecoder
+  const body = new ReadableStream({ start(controller) {
+    controller.enqueue(new TextEncoder().encode('event: status\ndata: {"session_id":"other","status":"idle"}\n\nevent: status\ndata: {"session_id":"mine","status":"idle"}\n\n'))
+  } })
+  fetch.mockResolvedValue({ ok: true, headers: { get: () => 'text/event-stream' }, body })
+  const props = { selectedWorkspace: 'ws', selectedWorkspaceMeta: { worker_id: 'w' },
+    selectedSession: { id: 'mine' }, onIdle: jest.fn() }
+  const view = renderHook(() => useSessionStream(props))
+  await waitFor(() => expect(props.onIdle).toHaveBeenCalledTimes(1))
+  expect(fetch).toHaveBeenCalledWith(base + '/v1/agent/workspaces/ws/events', expect.objectContaining({
+    credentials: 'omit', headers: { Authorization: 'Bearer fixture', Accept: 'text/event-stream' },
+  }))
+  view.unmount()
+  expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+})
+
+test('dev admin reports incomplete cutover separately from worker availability', async () => {
+  fetch.mockImplementation(async url => url === '/api/dev-readiness'
+    ? json({ status: 'not_ready', reason: 'application_cutover_incomplete' })
+    : json({ workers: [] }))
+  render(React.createElement(OperationalStatus, { apiBase: base, token: 'fixture' }))
+  expect(await screen.findByText(/Not ready.*cutover/i)).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith('/api/dev-readiness', expect.objectContaining({ credentials: 'omit' }))
+})
+
+test.each([
+  { active_task_id: 'task-1' },
+  { task_links: [{ status: 'queued' }] },
+  { task_links: [{ status: 'running' }] },
+])('an outstanding execution blocks another dispatch %j', state => {
+  const fetcher = jest.fn()
+  render(React.createElement(TicketRuntimePanel, {
+    ticket: { id: 't', workspace_id: 'ws', ...state }, fetcher,
+    workspaces: [], workers: [], agents: [], onUpdated: jest.fn(),
+  }))
+  const dispatch = screen.getByRole('button', { name: 'Dispatch to Runtime' })
+  expect(dispatch).toBeDisabled()
+  fireEvent.click(dispatch)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+test('a successful dispatch blocks a repeat while the ticket is refreshing', async () => {
+  const fetcher = jest.fn(async () => json({ ticket_id: 't', task_id: 'task-2', claim_epoch: 2, notified_workers: 0 }))
+  render(React.createElement(TicketRuntimePanel, {
+    ticket: { id: 't', workspace_id: 'ws', claim_epoch: 1, task_links: [{ status: 'completed' }] },
+    fetcher, workspaces: [], workers: [], agents: [], onUpdated: jest.fn(),
+  }))
+  const dispatch = screen.getByRole('button', { name: 'Dispatch to Runtime' })
+  fireEvent.click(dispatch)
+  await screen.findByText(/task-2/)
+  expect(dispatch).toBeDisabled()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
 
 test('local banner probes liveness at the effective API without cookies or a CORS preflight', async () => {
   fetch.mockResolvedValue(json({ status: 'alive' }))
