@@ -262,14 +262,17 @@ async fn live_scim_http_reconcile_create_and_rotate() {
                 write_http_response(&mut sock, "201 Created", &[], &serde_json::to_string(&user).unwrap()).await;
             } else if method == "PATCH" && path == "/scim/v2/Users/scim-1" {
                 let patch: ScimPatchRequest = serde_json::from_str(&body).unwrap();
-                let mut guard = store_srv.lock().unwrap();
-                let user = guard.get_mut("scim-1").unwrap();
-                for op in patch.operations {
-                    if op.path == SCIM_AGENT_EXTENSION_SCHEMA {
-                        user.agent = serde_json::from_value(op.value).unwrap();
+                let resp_json = {
+                    let mut guard = store_srv.lock().unwrap();
+                    let user = guard.get_mut("scim-1").unwrap();
+                    for op in patch.operations {
+                        if op.path == SCIM_AGENT_EXTENSION_SCHEMA {
+                            user.agent = serde_json::from_value(op.value).unwrap();
+                        }
                     }
-                }
-                write_http_response(&mut sock, "200 OK", &[], &serde_json::to_string(user).unwrap()).await;
+                    serde_json::to_string(user).unwrap()
+                };
+                write_http_response(&mut sock, "200 OK", &[], &resp_json).await;
             } else {
                 panic!("unexpected SCIM request: {method} {path}");
             }
