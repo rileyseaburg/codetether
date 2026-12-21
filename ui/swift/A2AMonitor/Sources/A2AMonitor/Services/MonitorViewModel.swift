@@ -63,6 +63,11 @@ class MonitorViewModel: ObservableObject {
     @Published var showingRegisterSheet = false
     @Published var selectedCodebase: Codebase?
 
+    // Tenant Kill Switch
+    @Published var killSwitchState: TenantKillSwitchState?
+    @Published var killSwitchBusy = false
+    @Published var killSwitchError: String?
+
     // MARK: - Private
 
     private let client: A2AClient
@@ -643,6 +648,34 @@ class MonitorViewModel: ObservableObject {
             metadata: ["intervention": "true"]
         )
         handleNewMessage(interventionMessage)
+    }
+
+    // MARK: - Tenant Kill Switch
+
+    func refreshKillSwitch() async {
+        guard !killSwitchBusy else { return }
+        killSwitchBusy = true
+        killSwitchError = nil
+        defer { killSwitchBusy = false }
+        do {
+            killSwitchState = try await client.fetchTenantKillSwitch()
+        } catch {
+            killSwitchState = nil
+            killSwitchError = error.localizedDescription
+        }
+    }
+
+    func setKillSwitch(enabled: Bool) async {
+        guard !killSwitchBusy else { return }
+        killSwitchBusy = true
+        killSwitchError = nil
+        defer { killSwitchBusy = false }
+        do {
+            killSwitchState = try await client.setTenantKillSwitch(enabled: enabled)
+        } catch {
+            killSwitchState = nil
+            killSwitchError = error.localizedDescription
+        }
     }
 
     // MARK: - Export

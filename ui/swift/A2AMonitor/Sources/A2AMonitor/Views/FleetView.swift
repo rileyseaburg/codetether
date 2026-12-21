@@ -28,9 +28,13 @@ struct FleetView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            segmentedControl
+            TenantSessionControlCard()
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
+
+            segmentedControl
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
                 .padding(.bottom, 8)
 
             content

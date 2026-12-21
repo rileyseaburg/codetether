@@ -12,6 +12,11 @@ struct AgentWorkspaceView: View {
     var body: some View {
         List {
             Section {
+                TenantSessionControlCard()
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .listRowBackground(Color.clear)
+            }
+            Section {
                 Button {
                     preferredWorkerId = nil
                     showingNewSession = true

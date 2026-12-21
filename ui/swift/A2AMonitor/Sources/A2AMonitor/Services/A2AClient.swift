@@ -86,6 +86,47 @@ class A2AClient: ObservableObject {
         return request
     }
 
+    // MARK: - Tenant Kill Switch
+
+    func fetchTenantKillSwitch() async throws -> TenantKillSwitchState {
+        try await sendTenantKillSwitchRequest(enabled: nil)
+    }
+
+    func setTenantKillSwitch(enabled: Bool) async throws -> TenantKillSwitchState {
+        try await sendTenantKillSwitchRequest(enabled: enabled)
+    }
+
+    private func sendTenantKillSwitchRequest(enabled: Bool?) async throws -> TenantKillSwitchState {
+        let isMutation = enabled != nil
+        let url = baseURL.appendingPathComponent("v1/tenants/me/kill-switch")
+        var request = authenticatedRequest(for: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpMethod = isMutation ? "POST" : "GET"
+        if let enabled {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["enabled": enabled])
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw TenantKillSwitchError.transport(isMutation: isMutation)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw TenantKillSwitchError.transport(isMutation: isMutation)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw TenantKillSwitchError.httpStatus(http.statusCode, isMutation: isMutation)
+        }
+        guard let decoded = try? JSONDecoder().decode(TenantKillSwitchState.self, from: data),
+              decoded.isValid else {
+            throw TenantKillSwitchError.invalidPayload(isMutation: isMutation)
+        }
+        return decoded
+    }
+
     // MARK: - SSE Connection
 
     func connectToMonitorStream() {
