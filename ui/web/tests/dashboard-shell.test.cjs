@@ -286,21 +286,20 @@ test('chat submits a ready draft once through the named Send button', async () =
 })
 
 test('task selection uses one native button without nested controls', () => {
-  const source = readFileSync(
-    join(process.cwd(), 'src/app/(dashboard)/dashboard/tasks/page.tsx'),
-    'utf8',
-  )
-  const row = source.slice(
-    source.indexOf('filteredTasks.map((task) => ('),
-    source.indexOf('{/* Task Detail */}'),
-  )
-  expect(row).toMatch(/<button\s+key=\{task.id\}/)
-  expect(row).toContain('type="button"')
-  expect(row).toContain('aria-pressed={selectedTask?.id === task.id}')
-  expect(row).toContain('onClick=')
-  expect(row.match(/<button\b/g)).toHaveLength(1)
-  expect(row).not.toMatch(/<(a|input|select|textarea)\b/)
-  expect(row).toContain('</button>')
+  const { TaskGrid } = require('../src/app/(dashboard)/dashboard/tasks/TaskGrid')
+  const onToggle = jest.fn()
+  render(React.createElement(TaskGrid, {
+    tasks: [{ id: 'build-1', title: 'Compile', status: 'running', agent_type: 'build' }],
+    workspaces: [], expandedId: 'build-1', onToggle,
+  }))
+  const row = screen.getByRole('row', { name: /Compile/ })
+  const button = within(row).getByRole('button')
+  expect(button.tagName).toBe('BUTTON')
+  expect(button).toHaveAttribute('type', 'button')
+  expect(button).toHaveAttribute('aria-pressed', 'true')
+  expect(row.querySelector('a, input, select, textarea')).toBeNull()
+  fireEvent.click(button)
+  expect(onToggle).toHaveBeenCalledWith(expect.objectContaining({ id: 'build-1' }), button)
 })
 
 test('desktop inset matches sidebar width', () => {

@@ -24,6 +24,7 @@ jest.mock('@/hooks/useTenantApi', () => ({
 }))
 jest.mock('@/lib/api', () => ({
   listAllTasksV1AgentTasksGet: jest.fn(),
+  getWorkerV1AgentWorkersWorkerIdGet: jest.fn(),
   getTaskOutputV1AgentTasksTaskIdOutputGet: jest.fn(),
 }))
 const { useSession } = require('next-auth/react')
@@ -56,6 +57,7 @@ beforeEach(() => {
     data: { accessToken: 'sso-fixture' },
   })
   api.listAllTasksV1AgentTasksGet.mockResolvedValue({ data: [] })
+  api.getWorkerV1AgentWorkersWorkerIdGet.mockResolvedValue({ error: {} })
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ task_id: 'created-1', status: 'pending' }),
@@ -82,6 +84,66 @@ function fillForm() {
     target: { value: ' Task instructions ' },
   })
 }
+
+test('task grid pages the authorized queue, uses lookahead and resets filters and size', async () => {
+  const rows = Array.from({ length: 27 }, (_, i) => ({
+    ...task, id: String(i), title: `Build #${i}`,
+    status: i === 26 ? 'failed' : 'completed',
+  }))
+  api.listAllTasksV1AgentTasksGet.mockImplementation(async ({ query }) => ({
+    data: rows.filter(row => !query.status || row.status === query.status)
+      .slice(query.offset, query.offset + query.limit),
+  }))
+  render(React.createElement(Tasks))
+  const grid = await screen.findByRole('table', { name: 'Task queue' })
+  await within(grid).findByText('Build #0')
+  expect(within(grid).queryByText('Build #10')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+  await screen.findByText('Build #10')
+  expect(api.listAllTasksV1AgentTasksGet).toHaveBeenLastCalledWith(
+    expect.objectContaining({ query: { offset: 10, limit: 11 } }),
+  )
+  fireEvent.change(screen.getByLabelText('Rows per page'), { target: { value: '25' } })
+  await screen.findByText('Build #0')
+  fireEvent.click(screen.getByRole('button', { name: 'Page 2' }))
+  await screen.findByText('Build #26')
+  expect(screen.getByText('26–27 of 27')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Failed' }))
+  await screen.findByText('1–1 of 1')
+  expect(api.listAllTasksV1AgentTasksGet).toHaveBeenLastCalledWith(
+    expect.objectContaining({ query: { offset: 0, limit: 26, status: 'failed' } }),
+  )
+})
+
+test('expanding a task shows its own execution and matched worker, then collapses', async () => {
+  api.listAllTasksV1AgentTasksGet.mockResolvedValue({ data: { tasks: [{
+    ...task, worker_id: 'worker-1', target_agent_name: 'builder',
+    model_ref: 'requested-model', model_used: 'executed-model',
+    session_id: 'session-1', result: 'Finished build',
+  }] } })
+  api.getWorkerV1AgentWorkersWorkerIdGet.mockResolvedValue({
+    data: { worker_id: 'worker-1', name: 'Build host', worker_runtime: 'rust' },
+  })
+  render(React.createElement(Tasks))
+  const toggle = await screen.findByRole('button', { name: /Example task/ })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(api.getWorkerV1AgentWorkersWorkerIdGet).not.toHaveBeenCalled()
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const details = toggle.closest('tr').nextElementSibling
+  await within(details).findByText('Build host')
+  expect(api.getWorkerV1AgentWorkersWorkerIdGet).toHaveBeenCalledWith(
+    expect.objectContaining({ path: { worker_id: 'worker-1' } }),
+  )
+  for (const value of ['builder', 'worker-1', 'requested-model', 'executed-model', 'session-1', 'Finished build']) {
+    expect(within(details).getByText(value)).toBeVisible()
+  }
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(details).not.toBeInTheDocument()
+})
 
 test('initial pending data is loading, not an empty queue', async () => {
   let resolve
@@ -163,7 +225,8 @@ test('polling does not overlap a slow request; removed tasks clear selection', a
   expect(
     screen.queryByRole('button', { name: /Example task/ }),
   ).not.toBeInTheDocument()
-  expect(screen.getByText('Choose a task from the queue')).toBeVisible()
+  expect(document.getElementById('task-details')).toBeNull()
+  expect(screen.getByText(/No tasks yet/)).toBeVisible()
 })
 
 test('filters have names, pressed state, and a clear-filter recovery', async () => {
@@ -177,9 +240,9 @@ test('filters have names, pressed state, and a clear-filter recovery', async () 
   expect(
     screen.getByRole('button', { name: 'Failed', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByText('No tasks match these filters.')).toBeVisible()
+  expect(await screen.findByText('No tasks match these filters.')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-  expect(screen.getByRole('button', { name: /Example task/ })).toBeVisible()
+  expect(await screen.findByRole('button', { name: /Example task/ })).toBeVisible()
 })
 
 test.each(['{Enter}', ' '])(
@@ -427,7 +490,10 @@ test.each(['workspace_id', 'codebase_id'])(
         target: { value: 'work' },
       },
     )
-    expect(screen.getByRole('button', { name: /Example task/ })).toBeVisible()
+    expect(await screen.findByRole('button', { name: /Example task/ })).toBeVisible()
+    expect(api.listAllTasksV1AgentTasksGet).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: expect.objectContaining({ workspace_id: 'work', offset: 0 }) }),
+    )
     expect(
       screen.queryByText('No tasks match these filters.'),
     ).not.toBeInTheDocument()

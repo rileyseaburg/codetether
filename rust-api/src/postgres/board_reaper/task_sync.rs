@@ -70,7 +70,7 @@ pub fn sync_terminal_task(c: &mut Session, tenant_id: &str, task_id: &str, statu
                 && let Some(summary) = summary.filter(|value| !value.is_empty())
             {
                 let body: String = summary.chars().take(8000).collect();
-                one(c, "INSERT INTO ticket_comments (tenant_id,ticket_id,author_type,author_id,comment_type,body) VALUES ($1,$2::uuid,'system','runtime','handoff',$3) RETURNING to_jsonb(ticket_comments.*)", &[Some(tenant_id), Some(id), Some(&body)])?.ok_or(Error::Unavailable)?;
+                one(c, "WITH inserted AS (INSERT INTO ticket_comments (tenant_id,ticket_id,author_type,author_id,comment_kind,body) VALUES ($1,$2::uuid,'system','runtime','handoff',$3) RETURNING *) SELECT to_jsonb(inserted) FROM inserted", &[Some(tenant_id), Some(id), Some(&body)])?.ok_or(Error::Unavailable)?;
             }
         }
         result.get_or_insert(link);

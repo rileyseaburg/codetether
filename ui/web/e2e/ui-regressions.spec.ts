@@ -580,6 +580,49 @@ test('task creation dialog validates input and restores keyboard focus', async (
   await expect(open).toBeFocused()
 })
 
+test('task grid pages and expands worker details on desktop and mobile', async ({ page }, info) => {
+  await fixtures(page)
+  const tasks = Array.from({ length: 23 }, (_, i) => ({
+    id: `task-${i}`,
+    title: `Check workspace dependencies #${i + 1}`,
+    prompt: 'Check the workspace for outdated dependencies.',
+    workspace_id: 'workspace-fixture',
+    agent_type: 'build',
+    status: ['completed', 'running', 'pending', 'failed'][i % 4],
+    priority: 2,
+    created_at: '2026-01-01T12:30:00Z',
+    ...(i % 4 === 2 ? {} : { worker_id: 'fixture-worker' }),
+    target_agent_name: 'Build agent',
+    ...(i % 4 === 0 ? { result: 'Dependency checks passed.', model_used: 'fixture/alpha' } : {}),
+  }))
+  await page.route('**/v1/agent/tasks?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const offset = Number(params.get('offset'))
+    return route.fulfill({ json: tasks.slice(offset, offset + Number(params.get('limit'))) })
+  })
+  await page.route('**/v1/agent/workers/fixture-worker', route => route.fulfill({
+    json: { worker_id: 'fixture-worker', name: 'Build worker', worker_runtime: 'rust' },
+  }))
+  await page.goto('/dashboard/tasks')
+  const grid = page.getByRole('table', { name: 'Task queue' })
+  await expect(grid.getByRole('row')).toHaveCount(11)
+  await page.getByRole('button', { name: 'Next page' }).click()
+  const task = grid.getByRole('button', { name: /dependencies #13/ })
+  await task.click()
+  await expect(page.locator('#task-details')).toContainText('Build worker')
+  await expect(page.locator('#task-details')).toContainText('Dependency checks passed.')
+  await page.screenshot({ path: info.outputPath('task-grid.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('#task-details')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('task-grid-mobile.png') })
+  expect(await grid.evaluate(table => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(true)
+  await page.getByRole('button', { name: 'Back to task queue' }).click()
+  await expect(task).toBeFocused()
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(page.getByText('21–23 of 23')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next page' })).toBeDisabled()
+})
+
 test('tasks can be selected with the keyboard', async ({ page }) => {
   await fixtures(page)
   await page.goto('/dashboard/tasks')
