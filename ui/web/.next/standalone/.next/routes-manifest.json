@@ -52,6 +52,14 @@
       "namedRegex": "^/cronjobs/(?<nxtPid>[^/]+?)/edit(?:/)?$"
     },
     {
+      "page": "/dashboard/boards/[boardKey]",
+      "regex": "^/dashboard/boards/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPboardKey": "nxtPboardKey"
+      },
+      "namedRegex": "^/dashboard/boards/(?<nxtPboardKey>[^/]+?)(?:/)?$"
+    },
+    {
       "page": "/podcast/episodes/[episodeId]",
       "regex": "^/podcast/episodes/([^/]+?)(?:/)?$",
       "routeKeys": {
@@ -146,6 +154,12 @@
       "namedRegex": "^/api/optimization/report(?:/)?$"
     },
     {
+      "page": "/api/ui-version",
+      "regex": "^/api/ui\\-version(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/ui\\-version(?:/)?$"
+    },
+    {
       "page": "/benchmarks",
       "regex": "^/benchmarks(?:/)?$",
       "routeKeys": {},
@@ -228,6 +242,12 @@
       "regex": "^/dashboard/billing(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/dashboard/billing(?:/)?$"
+    },
+    {
+      "page": "/dashboard/boards",
+      "regex": "^/dashboard/boards(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/dashboard/boards(?:/)?$"
     },
     {
       "page": "/dashboard/cognition",
@@ -348,6 +368,12 @@
       "regex": "^/register(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/register(?:/)?$"
+    },
+    {
+      "page": "/reset-password",
+      "regex": "^/reset\\-password(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/reset\\-password(?:/)?$"
     },
     {
       "page": "/security-whitepaper",

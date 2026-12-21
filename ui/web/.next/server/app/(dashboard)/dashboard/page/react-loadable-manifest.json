@@ -1,1 +1,15 @@
-{}
+{
+  "717302": {
+    "id": 717302,
+    "files": [
+      "static/chunks/b1595609aa842266.js"
+    ]
+  },
+  "336563": {
+    "id": 336563,
+    "files": [
+      "static/chunks/6a80ea86b3b65c45.css",
+      "static/chunks/b58c0f92e37a430a.js"
+    ]
+  }
+}

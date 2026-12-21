@@ -25,7 +25,7 @@
     "loaderFile": "",
     "domains": [],
     "disableStaticImages": false,
-    "minimumCacheTTL": 14400,
+    "minimumCacheTTL": 3600,
     "formats": [
       "image/avif",
       "image/webp"

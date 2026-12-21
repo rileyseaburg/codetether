@@ -1,32 +1,5 @@
 {
-  "node": {
-    "405c354d30d3c708e6f576f4833d7ff753acb7e974": {
-      "workers": {
-        "app/(auth)/login/page": {
-          "moduleId": "(action-browser)/./node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fhome%2Friley%2FA2A-Server-MCP%2Fweb%2Fsrc%2Fapp%2F(auth)%2Factions.ts%22%2C%5B%7B%22id%22%3A%22405c354d30d3c708e6f576f4833d7ff753acb7e974%22%2C%22exportedName%22%3A%22startWorkspaceSignIn%22%2C%22filename%22%3A%22app%2F(auth)%2Factions.ts%22%7D%2C%7B%22id%22%3A%2240f58a5c6f42126de3f0c221132e2c71b54c13e1e0%22%2C%22exportedName%22%3A%22getWorkspaceSignInUrl%22%2C%22filename%22%3A%22app%2F(auth)%2Factions.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        }
-      },
-      "layer": {
-        "app/(auth)/login/page": "action-browser"
-      },
-      "filename": "app/(auth)/actions.ts",
-      "exportedName": "startWorkspaceSignIn"
-    },
-    "40f58a5c6f42126de3f0c221132e2c71b54c13e1e0": {
-      "workers": {
-        "app/(auth)/login/page": {
-          "moduleId": "(action-browser)/./node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fhome%2Friley%2FA2A-Server-MCP%2Fweb%2Fsrc%2Fapp%2F(auth)%2Factions.ts%22%2C%5B%7B%22id%22%3A%22405c354d30d3c708e6f576f4833d7ff753acb7e974%22%2C%22exportedName%22%3A%22startWorkspaceSignIn%22%2C%22filename%22%3A%22app%2F(auth)%2Factions.ts%22%7D%2C%7B%22id%22%3A%2240f58a5c6f42126de3f0c221132e2c71b54c13e1e0%22%2C%22exportedName%22%3A%22getWorkspaceSignInUrl%22%2C%22filename%22%3A%22app%2F(auth)%2Factions.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        }
-      },
-      "layer": {
-        "app/(auth)/login/page": "action-browser"
-      },
-      "filename": "app/(auth)/actions.ts",
-      "exportedName": "getWorkspaceSignInUrl"
-    }
-  },
+  "node": {},
   "edge": {},
-  "encryptionKey": "DcQpXvftgiACKOlxwVbR7zJguEFUIs4SEeA95Q68nYI="
+  "encryptionKey": "NnJ1bF/8aqYl2DnSSH1ewt2D64UpuO5b5iUTk+oeyZc="
 }

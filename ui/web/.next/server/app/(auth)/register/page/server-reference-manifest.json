@@ -1,4 +1,20 @@
 {
-  "node": {},
+  "node": {
+    "4061d6f4cebb8912df137c6189b439c227611e8687": {
+      "workers": {
+        "app/(auth)/register/page": {
+          "moduleId": 967693,
+          "async": false,
+          "exportedName": "startWorkspaceSignIn",
+          "filename": "src/app/(auth)/actions.ts"
+        }
+      },
+      "layer": {
+        "app/(auth)/register/page": "action-browser"
+      },
+      "exportedName": "startWorkspaceSignIn",
+      "filename": "src/app/(auth)/actions.ts"
+    }
+  },
   "edge": {}
 }

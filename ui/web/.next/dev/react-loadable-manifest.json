@@ -1,1 +1,40 @@
-{}
+{
+  "app/(dashboard)/dashboard/components/voice/VoiceAgentButton.tsx -> ./VoiceChatModal": {
+    "id": "app/(dashboard)/dashboard/components/voice/VoiceAgentButton.tsx -> ./VoiceChatModal",
+    "files": [
+      "static/css/_app-pages-browser_src_app_dashboard_dashboard_components_voice_VoiceChatModal_tsx.css",
+      "static/chunks/_app-pages-browser_src_app_dashboard_dashboard_components_voice_VoiceChatModal_tsx.js"
+    ]
+  },
+  "app/(dashboard)/dashboard/components/voice/VoiceChatButton.tsx -> ./PlaybackControls": {
+    "id": "app/(dashboard)/dashboard/components/voice/VoiceChatButton.tsx -> ./PlaybackControls",
+    "files": [
+      "static/chunks/_app-pages-browser_src_app_dashboard_dashboard_components_voice_PlaybackControls_tsx.js"
+    ]
+  },
+  "app/(dashboard)/dashboard/components/voice/VoiceChatButton.tsx -> ./VoiceChatModal": {
+    "id": "app/(dashboard)/dashboard/components/voice/VoiceChatButton.tsx -> ./VoiceChatModal",
+    "files": [
+      "static/css/_app-pages-browser_src_app_dashboard_dashboard_components_voice_VoiceChatModal_tsx.css",
+      "static/chunks/_app-pages-browser_src_app_dashboard_dashboard_components_voice_VoiceChatModal_tsx.js"
+    ]
+  },
+  "app/(dashboard)/dashboard/components/voice/VoiceChatButton.tsx -> ./VoiceSelector": {
+    "id": "app/(dashboard)/dashboard/components/voice/VoiceChatButton.tsx -> ./VoiceSelector",
+    "files": [
+      "static/chunks/_app-pages-browser_src_app_dashboard_dashboard_components_voice_VoiceSelector_tsx.js"
+    ]
+  },
+  "app/(dashboard)/dashboard/tasks/page.tsx -> ./TaskResultMarkdown": {
+    "id": "app/(dashboard)/dashboard/tasks/page.tsx -> ./TaskResultMarkdown",
+    "files": [
+      "static/chunks/_app-pages-browser_src_app_dashboard_dashboard_tasks_TaskResultMarkdown_tsx.js"
+    ]
+  },
+  "components/ChatWidget.tsx -> ./MarketingChatPanel": {
+    "id": "components/ChatWidget.tsx -> ./MarketingChatPanel",
+    "files": [
+      "static/chunks/_app-pages-browser_src_components_MarketingChatPanel_tsx.js"
+    ]
+  }
+}

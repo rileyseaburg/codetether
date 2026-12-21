@@ -50,30 +50,6 @@
         "x-next-revalidate-tag-token"
       ]
     },
-    "/login": {
-      "experimentalBypassFor": [
-        {
-          "type": "header",
-          "key": "next-action"
-        },
-        {
-          "type": "header",
-          "key": "content-type",
-          "value": "multipart/form-data;.*"
-        }
-      ],
-      "initialRevalidateSeconds": false,
-      "srcRoute": "/login",
-      "dataRoute": "/login.rsc",
-      "allowHeader": [
-        "host",
-        "x-matched-path",
-        "x-prerender-revalidate",
-        "x-prerender-revalidate-if-generated",
-        "x-next-revalidated-tags",
-        "x-next-revalidate-tag-token"
-      ]
-    },
     "/register": {
       "experimentalBypassFor": [
         {
@@ -353,6 +329,30 @@
       "initialRevalidateSeconds": false,
       "srcRoute": "/dashboard/billing",
       "dataRoute": "/dashboard/billing.rsc",
+      "allowHeader": [
+        "host",
+        "x-matched-path",
+        "x-prerender-revalidate",
+        "x-prerender-revalidate-if-generated",
+        "x-next-revalidated-tags",
+        "x-next-revalidate-tag-token"
+      ]
+    },
+    "/dashboard/boards": {
+      "experimentalBypassFor": [
+        {
+          "type": "header",
+          "key": "next-action"
+        },
+        {
+          "type": "header",
+          "key": "content-type",
+          "value": "multipart/form-data;.*"
+        }
+      ],
+      "initialRevalidateSeconds": false,
+      "srcRoute": "/dashboard/boards",
+      "dataRoute": "/dashboard/boards.rsc",
       "allowHeader": [
         "host",
         "x-matched-path",
@@ -1119,8 +1119,8 @@
   },
   "notFoundRoutes": [],
   "preview": {
-    "previewModeId": "fc391ce17b852d01315912c003ad9498",
-    "previewModeSigningKey": "22bfe1f2a6f65c8edcb6489278a20edea2721edb3141c7575ec9eec1ccbbd1ad",
-    "previewModeEncryptionKey": "ffef9d03fdf6ec6d16681d5dc8bda80d82c3565b36f62c3a227bb61561381210"
+    "previewModeId": "8bbcd49e0b46e92f2753611ffc83586e",
+    "previewModeSigningKey": "77a5ad8310bbaa0352e38fd13ce79121d5253f28ffc7869fafdeed09a1bc912e",
+    "previewModeEncryptionKey": "2695d4db2a1d10af3427348816d6ed7a969dd2d68a681d5bf5ca949b599d615b"
   }
 }

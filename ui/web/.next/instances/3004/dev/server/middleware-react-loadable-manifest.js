@@ -1,1 +1,1 @@
-self.__REACT_LOADABLE_MANIFEST="{}"
+self.__REACT_LOADABLE_MANIFEST="{\"components/ChatWidget.tsx -> ./MarketingChatPanel\":{\"id\":\"components/ChatWidget.tsx -> ./MarketingChatPanel\",\"files\":[\"static/chunks/_app-pages-browser_src_components_MarketingChatPanel_tsx.js\"]}}"

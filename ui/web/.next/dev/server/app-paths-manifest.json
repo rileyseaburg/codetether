@@ -1,3 +1,8 @@
 {
-  "/api/optimization/report/route": "app/api/optimization/report/route.js"
+  "/api/auth/[...nextauth]/route": "app/api/auth/[...nextauth]/route.js",
+  "/cronjobs/page": "app/cronjobs/page.js",
+  "/(dashboard)/dashboard/tasks/page": "app/(dashboard)/dashboard/tasks/page.js",
+  "/(dashboard)/dashboard/settings/page": "app/(dashboard)/dashboard/settings/page.js",
+  "/(dashboard)/dashboard/workers/page": "app/(dashboard)/dashboard/workers/page.js",
+  "/(dashboard)/dashboard/boards/page": "app/(dashboard)/dashboard/boards/page.js"
 }

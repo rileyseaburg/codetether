@@ -6,7 +6,7 @@ type AppRouteHandlerRoutes = "/api/auth/[...nextauth]" | "/api/contact" | "/api/
 type PageRoutes = never
 type LayoutRoutes = "/"
 type RedirectRoutes = "/docs"
-type RewriteRoutes = "/api/cognition/[[...path]]" | "/api/swarm/[[...path]]" | "/api/tenant/[[...path]]" | "/api/v1/[[...path]]"
+type RewriteRoutes = "/api/cognition/[[...path]]" | "/api/dev-backend/[[...path]]" | "/api/swarm/[[...path]]" | "/api/tenant/[[...path]]" | "/api/v1/[[...path]]"
 type Routes = AppRoutes | PageRoutes | LayoutRoutes | RedirectRoutes | RewriteRoutes | AppRouteHandlerRoutes
 
 
@@ -15,6 +15,7 @@ interface ParamMap {
   "/api/auth/[...nextauth]": { "nextauth": string[]; }
   "/api/cognition/[[...path]]": { "path"?: string[]; }
   "/api/contact": {}
+  "/api/dev-backend/[[...path]]": { "path"?: string[]; }
   "/api/facebook/dashboard": {}
   "/api/facebook/video-pipeline": {}
   "/api/google/campaigns": {}

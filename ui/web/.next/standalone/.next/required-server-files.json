@@ -32,7 +32,7 @@
       "loaderFile": "",
       "domains": [],
       "disableStaticImages": false,
-      "minimumCacheTTL": 14400,
+      "minimumCacheTTL": 3600,
       "formats": [
         "image/avif",
         "image/webp"
@@ -95,7 +95,7 @@
     "basePath": "",
     "expireTime": 31536000,
     "generateEtags": true,
-    "poweredByHeader": true,
+    "poweredByHeader": false,
     "cacheHandlers": {},
     "cacheMaxMemorySize": 52428800,
     "compress": true,
@@ -142,7 +142,7 @@
       "isExperimentalCompile": false
     }
   },
-  "appDir": "/home/riley/A2A-Server-MCP/marketing-site",
+  "appDir": "/home/riley/A2A-Server-MCP/ui/web",
   "relativeAppDir": "",
   "files": [
     ".next/routes-manifest.json",
