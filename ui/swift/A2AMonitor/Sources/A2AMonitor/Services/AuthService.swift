@@ -203,13 +203,22 @@ class AuthService: NSObject, ObservableObject {
         await loadSyncState()
     }
 
-    private func exchangeOIDCToken(params: [String: String]) async throws {
+    func cancelWebAuthSession() {
+        activeWebAuthSession?.cancel()
+        activeWebAuthSession = nil
+        isLoading = false
+    }
+
+    private func exchangeOIDCToken(params: [String: String], dpopNonce: String? = nil) async throws {
         guard let tokenURL = URL(string: "\(Self.keycloakBaseURL)/token") else {
             throw AuthError.serverError("Invalid Keycloak token endpoint")
         }
         var request = URLRequest(url: tokenURL)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let dpopProof = try DPoPKeyPair.makeProof(method: "POST", url: tokenURL, nonce: dpopNonce)
+        request.setValue(dpopProof, forHTTPHeaderField: "DPoP")
         let encoded = params.map { key, value in
             "\(Self.formEscape(key))=\(Self.formEscape(value))"
         }.joined(separator: "&")
@@ -219,11 +228,20 @@ class AuthService: NSObject, ObservableObject {
         guard let http = response as? HTTPURLResponse else {
             throw AuthError.invalidResponse
         }
+        // Handle RFC 9449 DPoP-Nonce challenge once.
+        if http.statusCode == 400, dpopNonce == nil,
+           let nextNonce = http.value(forHTTPHeaderField: "DPoP-Nonce"), !nextNonce.isEmpty {
+            try await exchangeOIDCToken(params: params, dpopNonce: nextNonce)
+            return
+        }
         if http.statusCode == 400 || http.statusCode == 401 {
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let err = obj["error"] as? String,
-               err == "invalid_grant" {
-                throw AuthError.sessionExpired
+               let err = obj["error"] as? String {
+                if err == "invalid_grant" {
+                    throw AuthError.sessionExpired
+                }
+                let desc = (obj["error_description"] as? String) ?? err
+                throw AuthError.serverError("Keycloak rejected sign-in (HTTP \(http.statusCode)): \(desc)")
             }
             throw AuthError.serverError("Keycloak rejected credentials (HTTP \(http.statusCode))")
         }
@@ -248,28 +266,49 @@ class AuthService: NSObject, ObservableObject {
     }
 
     private func runWebAuthSession(url: URL) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
-            let webSession = ASWebAuthenticationSession(
-                url: url,
-                callbackURLScheme: Self.oidcCallbackScheme
-            ) { [weak self] callbackURL, error in
+        // Cancel any lingering session before starting a fresh one so sign-in never gets stuck.
+        activeWebAuthSession?.cancel()
+        activeWebAuthSession = nil
+
+        return try await withCheckedThrowingContinuation { continuation in
+            var resumed = false
+            let finish: (Result<URL, Error>) -> Void = { result in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(with: result)
+            }
+            let handle: (URL?, Error?) -> Void = { [weak self] callbackURL, error in
                 Task { @MainActor in
                     self?.activeWebAuthSession = nil
+                    if let error {
+                        finish(.failure(error))
+                    } else if let callbackURL {
+                        finish(.success(callbackURL))
+                    } else {
+                        finish(.failure(AuthError.invalidResponse))
+                    }
                 }
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let callbackURL {
-                    continuation.resume(returning: callbackURL)
-                } else {
-                    continuation.resume(throwing: AuthError.invalidResponse)
-                }
+            }
+            let webSession: ASWebAuthenticationSession
+            if #available(iOS 17.4, macOS 14.4, *) {
+                webSession = ASWebAuthenticationSession(
+                    url: url,
+                    callback: .customScheme(Self.oidcCallbackScheme),
+                    completionHandler: handle
+                )
+            } else {
+                webSession = ASWebAuthenticationSession(
+                    url: url,
+                    callbackURLScheme: Self.oidcCallbackScheme,
+                    completionHandler: handle
+                )
             }
             webSession.presentationContextProvider = self
             webSession.prefersEphemeralWebBrowserSession = false
             self.activeWebAuthSession = webSession
             if !webSession.start() {
                 self.activeWebAuthSession = nil
-                continuation.resume(throwing: AuthError.serverError("Unable to start browser sign-in session"))
+                finish(.failure(AuthError.serverError("Unable to start browser sign-in session")))
             }
         }
     }
@@ -410,6 +449,9 @@ class AuthService: NSObject, ObservableObject {
             var request = URLRequest(url: revokeURL)
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            if let proof = try? DPoPKeyPair.makeProof(method: "POST", url: revokeURL) {
+                request.setValue(proof, forHTTPHeaderField: "DPoP")
+            }
             let form = "client_id=\(Self.formEscape(Self.oidcClientID))&refresh_token=\(Self.formEscape(refresh))"
             request.httpBody = Data(form.utf8)
             _ = try? await session.data(for: request)

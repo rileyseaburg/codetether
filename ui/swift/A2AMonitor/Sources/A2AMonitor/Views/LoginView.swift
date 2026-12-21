@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 /// Login view with Liquid Glass styling for Keycloak authentication
@@ -72,6 +73,15 @@ struct LoginView: View {
     private var loginFormCard: some View {
         VStack(spacing: 18) {
             keycloakSSOButton
+            if isLoading {
+                Button("Cancel sign-in") {
+                    authService.cancelWebAuthSession()
+                    isLoading = false
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.white.opacity(0.8))
+                .accessibilityIdentifier("auth.cancelSignIn")
+            }
             dividerView
             emailField
             passwordField
@@ -351,6 +361,9 @@ struct LoginView: View {
             defer { isLoading = false }
             do {
                 try await authService.signInWithKeycloak()
+            } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+                // User dismissed the browser sheet; return cleanly to the login screen without an error alert.
+                return
             } catch let error as AuthError {
                 errorMessage = error.errorDescription
                 showError = true
