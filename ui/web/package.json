@@ -34,7 +34,7 @@
     "@tailwindcss/postcss": "^4.1.18",
     "clsx": "^2.1.1",
     "framer-motion": "^12.23.26",
-    "google-ads-api": "^23.0.0",
+    "google-ads-api": "^26.1.0",
     "googleapis": "^171.4.0",
     "livekit-client": "^2.16.1",
     "lucide-react": "^0.563.0",
