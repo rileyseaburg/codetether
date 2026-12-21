@@ -38,6 +38,9 @@ fn claim(c: &mut Session, actor: &Actor, key: &str, body: &Object, next: bool) -
 JOIN boards b ON b.id=t.board_id AND b.tenant_id=t.tenant_id JOIN board_columns col ON col.id=t.column_id AND col.board_id=t.board_id AND col.tenant_id=t.tenant_id
 WHERE t.tenant_id=$1 AND b.archived_at IS NULL AND (($4::boolean AND (b.id=$3::uuid OR ($3::uuid IS NULL AND b.key=upper($2)))) OR (NOT $4::boolean AND t.id=$3::uuid))
 AND col.category IN (SELECT jsonb_array_elements_text($6::jsonb)) AND (t.claimed_by_worker_id IS NULL OR t.claim_lease_expires_at<=NOW()) AND t.claim_attempts<b.max_claim_attempts
+AND NOT EXISTS (SELECT 1 FROM ticket_task_links l WHERE l.tenant_id=t.tenant_id AND l.ticket_id=t.id
+    AND (l.status='queued' OR (l.status='running' AND (l.task_id IS DISTINCT FROM t.active_task_id
+        OR l.claim_epoch<>t.claim_epoch OR t.claim_lease_expires_at IS NULL OR t.claim_lease_expires_at>NOW()))))
 AND NOT EXISTS (SELECT 1 FROM ticket_dependencies d JOIN tickets src ON src.id=d.source_ticket_id AND src.tenant_id=d.tenant_id JOIN board_columns sc ON sc.id=src.column_id AND sc.tenant_id=src.tenant_id AND sc.board_id=src.board_id WHERE d.tenant_id=t.tenant_id AND d.target_ticket_id=t.id AND d.relation_type='blocks' AND sc.category NOT IN ('done','cancelled'))
 AND (t.target_agent_name IS NULL OR t.target_agent_name=$5::jsonb->>'agent_name') AND (t.target_worker_id IS NULL OR t.target_worker_id=$5::jsonb->>'worker_id')
 AND COALESCE($5::jsonb->'capabilities','[]'::jsonb) @> t.required_capabilities AND (t.model_ref IS NULL OR COALESCE($5::jsonb->'models_supported','[]'::jsonb) ? t.model_ref)

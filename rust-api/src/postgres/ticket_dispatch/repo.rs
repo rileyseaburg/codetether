@@ -14,6 +14,25 @@ fn strval(v:Option<&Value>)->Option<&str>{match v{Some(Value::String(s))=>Some(s
 /// # fn example(c:&mut Session) { let _=resolve_workspace_id(c,"tenant","ENG-1",None); }
 /// ```
 pub fn resolve_workspace_id(c:&mut Session,tenant:&str,key:&str,override_ws:Option<&str>)->Result<Option<String>,Error>{let r=one(c,"SELECT to_jsonb(t)||jsonb_build_object('board_workspace_id',b.workspace_id) FROM tickets t JOIN boards b ON b.id=t.board_id AND b.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND (t.id=$2::uuid OR ($2::uuid IS NULL AND t.ticket_key=upper($3)))",&[Some(tenant),is_uuid(key).then_some(key),Some(key)])?;let Some(r)=r else{return Ok(None)};Ok(Some(override_ws.or_else(||strval(r.get("workspace_id"))).or_else(||strval(r.get("board_workspace_id"))).filter(|s|!s.is_empty()).ok_or(Error::Invalid)?.into()))}
+/// Lock the ticket for the remainder of the caller's dispatch transaction.
+pub fn lock_for_dispatch(c: &mut Session, tenant: &str, key: &str) -> Result<Option<Object>, Error> {
+    let ticket = one(c, "SELECT to_jsonb(t)||jsonb_build_object('board_forgejo_repo',b.default_forgejo_repo)
+        FROM tickets t JOIN boards b ON b.id=t.board_id AND b.tenant_id=t.tenant_id
+        WHERE t.tenant_id=$1 AND b.archived_at IS NULL
+        AND (t.id=$2::uuid OR ($2::uuid IS NULL AND t.ticket_key=upper($3))) FOR UPDATE OF t",
+        &[Some(tenant), is_uuid(key).then_some(key), Some(key)])?;
+    let Some(ticket) = ticket else { return Ok(None) };
+    // Check after acquiring the row lock so a waiting dispatcher sees the
+    // committed task. Older tickets may also have outstanding prior epochs.
+    if !matches!(ticket.get("active_task_id"), Some(Value::Null))
+        || one(c, "SELECT jsonb_build_object('status',status) FROM ticket_task_links
+            WHERE tenant_id=$1 AND ticket_id=$2::uuid AND status IN ('queued','running') LIMIT 1",
+            &[Some(tenant), Some(text(&ticket, "id")?)])?.is_some()
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(Some(ticket))
+}
 /// Create a pending task and ticket link in the caller-owned transaction.
 /// ```no_run
 /// # use codetether_api::{json::Object,postgres::{Session,boards::auth::Actor,ticket_dispatch::repo::dispatch_ticket},conversations::access::WorkspaceBinding,timestamp::Timestamp};
@@ -22,7 +41,7 @@ pub fn resolve_workspace_id(c:&mut Session,tenant:&str,key:&str,override_ws:Opti
 pub fn dispatch_ticket(c:&mut Session,actor:&Actor,key:&str,body:&Object,workspace:&WorkspaceBinding,now:&Timestamp)->Result<Option<Dispatched>,Error>{
  crate::postgres::tenant_stop::admit(c,&actor.tenant_id)?;
  if body.keys().any(|k|!["workspace_id","target_agent_name","target_worker_id","model_ref","role"].contains(&k.as_str())){return Err(Error::Invalid)}
- let t=one(c,"SELECT to_jsonb(t)||jsonb_build_object('board_forgejo_repo',b.default_forgejo_repo) FROM tickets t JOIN boards b ON b.id=t.board_id AND b.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND b.archived_at IS NULL AND (t.id=$2::uuid OR ($2::uuid IS NULL AND t.ticket_key=upper($3))) FOR UPDATE OF t",&[Some(&actor.tenant_id),is_uuid(key).then_some(key),Some(key)])?;let Some(t)=t else{return Ok(None)};
+ let Some(t)=lock_for_dispatch(c,&actor.tenant_id,key)? else{return Ok(None)};
  let id=text(&t,"id")?;let board=text(&t,"board_id")?;let tkey=text(&t,"ticket_key")?;let title=text(&t,"title")?;let description=strval(t.get("description")).unwrap_or("");let priority=number(&t,"priority")?;let next=number(&t,"claim_epoch")?+1;
  let criteria=t.get("acceptance_criteria").map(json::encode).unwrap_or_else(||"[]".into());let agent=strval(body.get("target_agent_name")).or_else(||strval(t.get("target_agent_name"))).unwrap_or("build");let worker=strval(body.get("target_worker_id")).or_else(||strval(t.get("target_worker_id")));let model=strval(body.get("model_ref")).or_else(||strval(t.get("model_ref")));let role=ClaimRole::parse(strval(body.get("role")).unwrap_or("implement")).ok_or(Error::Invalid)?;let forgejo=strval(t.get("board_forgejo_repo")).filter(|v|!v.is_empty());
  let col=one(c,"SELECT to_jsonb(bc) FROM board_columns bc WHERE tenant_id=$1 AND board_id=$2::uuid AND category='in_progress' ORDER BY position LIMIT 1 FOR UPDATE",&[Some(&actor.tenant_id),Some(board)])?.ok_or(Error::Invalid)?;let col_id=text(&col,"id")?;let task_id=Uuid::generate().map_err(|_|Error::Unavailable)?.hyphenated();let branch=branch_for_ticket(tkey).ok_or(Error::Unavailable)?;let now_iso=now.isoformat();let prompt=format!("{tkey}: {title}\n\n{description}\n\nAcceptance criteria:\n{criteria}\n\nDeliver clean commits on branch {branch}. Include trailers: Ticket: {tkey} and CodeTether-Ticket-ID: {id}.");

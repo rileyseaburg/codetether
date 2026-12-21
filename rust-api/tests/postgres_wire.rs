@@ -206,6 +206,72 @@ impl Database {
 }
 #[test]
 #[ignore = "requires Docker and local postgres:16-alpine image; isolated Unix socket database"]
+fn board_dispatch_serializes_and_rejects_unfinished_executions() {
+    use codetether_api::{
+        json::{Object, Value},
+        postgres::{boards::auth::Actor, execution_claim::Error,
+            ticket_claim::claim_repo::claim_next_ticket, ticket_dispatch::repo::lock_for_dispatch},
+    };
+    let db = Database::start();
+    let mut first = db.connect();
+    let mut second = db.connect();
+    let id = "01234567-89ab-4def-8123-456789abcdef";
+    first.batch("CREATE TABLE tenants(id text PRIMARY KEY, sessions_stopped boolean);
+        CREATE TABLE workspaces(id text PRIMARY KEY);
+        CREATE TABLE okrs(id uuid PRIMARY KEY);
+        CREATE TABLE tasks(id text PRIMARY KEY, tenant_id text, status text, metadata jsonb);
+        CREATE TABLE workers(worker_id text, tenant_id text, status text, name text);
+        INSERT INTO workers VALUES ('worker','tenant','active','coder');
+        INSERT INTO tenants VALUES ('tenant',false);
+        INSERT INTO tasks VALUES ('new-task','tenant','pending','{}'),
+            ('old-task','tenant','pending','{\"board\":{}}');").unwrap();
+    first.batch(include_str!("../migrations/174_agent_boards_core.sql")).unwrap();
+    first.batch(include_str!("../migrations/175_agent_boards_tickets.sql")).unwrap();
+    first.batch(include_str!("../migrations/176_agent_boards_relations.sql")).unwrap();
+    first.batch("INSERT INTO boards(tenant_id,key,name,created_by_id) VALUES('tenant','ENG','Engineering','user');
+        INSERT INTO board_columns(board_id,tenant_id,slug,name,category,position)
+            SELECT id,tenant_id,'ready','Ready','ready',0 FROM boards;
+        INSERT INTO tickets(id,board_id,column_id,tenant_id,ticket_number,ticket_key,title,created_by_type,created_by_id)
+            SELECT '01234567-89ab-4def-8123-456789abcdef',board_id,id,tenant_id,1,'ENG-1','Test','human','user'
+            FROM board_columns; BEGIN;").unwrap();
+    assert!(lock_for_dispatch(&mut first, "tenant", "ENG-1").unwrap().is_some());
+    first.query("UPDATE tickets SET active_task_id='new-task'", &[]).unwrap();
+    second.query("BEGIN", &[]).unwrap();
+    let waiting = std::thread::spawn(move || lock_for_dispatch(&mut second, "tenant", id));
+    first.query("COMMIT", &[]).unwrap();
+    assert_eq!(waiting.join().unwrap(), Err(Error::Conflict));
+    first.query("BEGIN", &[]).unwrap();
+    first.query("UPDATE tickets SET active_task_id=NULL", &[]).unwrap();
+    first.query("INSERT INTO ticket_task_links(tenant_id,ticket_id,task_id,role)
+        SELECT tenant_id,id,'new-task','implement' FROM tickets", &[]).unwrap();
+    let actor = Actor { tenant_id: "tenant".into(), user_id: "agent".into(), actor_type: "agent" };
+    let body = Object::from([("worker_id".into(), Value::String("worker".into()))]);
+    assert_eq!(claim_next_ticket(&mut first, &actor, "ENG", &body), Ok(None));
+    assert_eq!(lock_for_dispatch(&mut first, "tenant", id), Err(Error::Conflict));
+    first.query("UPDATE ticket_task_links SET status='running'", &[]).unwrap();
+    assert_eq!(claim_next_ticket(&mut first, &actor, "ENG", &body), Ok(None));
+    assert_eq!(lock_for_dispatch(&mut first, "tenant", id), Err(Error::Conflict));
+    first.query("UPDATE ticket_task_links SET status='completed'", &[]).unwrap();
+    assert!(lock_for_dispatch(&mut first, "tenant", id).unwrap().is_some());
+    assert!(lock_for_dispatch(&mut first, "foreign", id).unwrap().is_none());
+    // A legacy double dispatch left an older pending task in the worker queue.
+    first.batch("UPDATE tickets SET active_task_id='new-task',claim_epoch=2;
+        INSERT INTO ticket_task_links(tenant_id,ticket_id,task_id,role,claim_epoch)
+        SELECT tenant_id,id,'old-task','implement',1 FROM tickets; COMMIT;").unwrap();
+    let config = codetether_api::postgres::usage::Config {
+        endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(),
+        password: None, timeout: Duration::from_secs(5),
+    };
+    let worker = codetether_api::conversations::worker_sync::WorkerIdentity {
+        id: "worker".into(), tenant: "tenant".into(),
+    };
+    let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    assert_eq!(codetether_api::postgres::execution_claim::claim(
+        &config, &worker, "old-task", 60, &now,
+    ), Err(Error::Conflict));
+}
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated Unix socket database"]
 fn native_wire_executes_bound_queries_transactions_and_closes_on_errors() {
     let db = Database::start();
     let mut session = db.connect();
@@ -3464,6 +3530,7 @@ fn exercise_conversation_runtime(
     assert_eq!(anonymous.get_json("/v1/monitor/workers").unwrap().status, 401);
     let workers = String::from_utf8(workers.body).unwrap();
     assert!(workers.contains("listing-fresh"));
+    assert!(workers.contains(r#""is_connected":false"#));
     assert!(!workers.contains("listing-stale"));
     assert!(!workers.contains("listing-foreign"));
     db.connect().batch("UPDATE workers SET models='[]'::jsonb WHERE worker_id='listing-stale';").unwrap();
@@ -3553,6 +3620,7 @@ fn exercise_conversation_runtime(
         .get_json("/v1/agent/workers?online_only=true")
         .unwrap();
     assert_eq!(online.status, 200);
+    assert!(std::str::from_utf8(&online.body).unwrap().contains(r#""is_connected":true"#));
     assert!(
         String::from_utf8(online.body)
             .unwrap()

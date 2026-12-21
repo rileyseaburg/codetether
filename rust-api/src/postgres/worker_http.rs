@@ -195,6 +195,7 @@ pub fn handle(
                 continue;
             }
             let runtime = classify(&row, is_connected);
+            row.insert("is_connected".into(), Value::Bool(is_connected));
             row.insert("worker_runtime".into(), Value::String(runtime.into()));
             row.insert(
                 "worker_runtime_label".into(),

@@ -105,6 +105,18 @@ fn claim_inner(
         None | Some(Value::Null) => Object::new(),
         _ => return Err(Error::Unavailable),
     };
+    // A legacy repeat dispatch can leave the previous epoch pending. Only the
+    // durable current link may start work, regardless of notification order.
+    if metadata.contains_key("board") {
+        one(&mut connection, "SELECT jsonb_build_object('tenant',set_config('app.current_tenant_id',$1,true))",
+            &[Some(&worker.tenant)])?.ok_or(Error::Unavailable)?;
+        one(&mut connection, "SELECT jsonb_build_object('ticket_id',t.id)
+            FROM ticket_task_links l JOIN tickets t ON t.id=l.ticket_id AND t.tenant_id=l.tenant_id
+            WHERE l.tenant_id=$1 AND l.task_id=$2 AND l.status IN ('queued','running')
+              AND t.active_task_id=l.task_id AND t.claim_epoch=l.claim_epoch
+            FOR SHARE OF t",
+            &[Some(&worker.tenant), Some(task_id)])?.ok_or(Error::Conflict)?;
+    }
     let name = text(&registered, "name")?.ok_or(Error::Unavailable)?;
     if text(&registered, "status")? != Some("active") {
         return Err(Error::Forbidden);
