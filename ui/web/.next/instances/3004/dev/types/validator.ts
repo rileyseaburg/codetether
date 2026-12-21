@@ -443,6 +443,15 @@ type RouteHandlerConfig<Route extends AppRouteHandlerRoutes = AppRouteHandlerRou
   type __Unused = __Check
 }
 
+// Validate ../../../../../src/app/api/dev-readiness/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/dev-readiness">> = Specific
+  const handler = {} as typeof import("../../../../../src/app/api/dev-readiness/route.js")
+  type __Check = __IsExpected<typeof handler>
+  // @ts-ignore
+  type __Unused = __Check
+}
+
 // Validate ../../../../../src/app/api/facebook/dashboard/route.ts
 {
   type __IsExpected<Specific extends RouteHandlerConfig<"/api/facebook/dashboard">> = Specific
