@@ -11,6 +11,7 @@ use super::*;
 /// ```
 pub fn heartbeat_ticket(c: &mut Session, actor: &Actor, id_or_key: &str, body: &Object) -> Result<Option<Object>, Error> {
     validate(body,"heartbeat")?;
+    crate::postgres::tenant_stop::admit(c, &actor.tenant_id)?;
     let Some(old) = locked(c,actor,id_or_key,body)? else { return Ok(None) };
     let seconds = lease(body,integer(&old,"default_lease_seconds")?)?.to_string(); let epoch = integer(body,"claim_epoch")?.to_string();
     let updated = one(c,"WITH renewed AS (UPDATE tickets SET claim_lease_expires_at=NOW()+$5::integer*INTERVAL '1 second',updated_at=NOW() WHERE tenant_id=$1 AND id=$2::uuid AND claim_epoch=$3::bigint AND claimed_by_worker_id=$4 AND claim_lease_expires_at>NOW() RETURNING *) SELECT to_jsonb(renewed) FROM renewed", &[Some(&actor.tenant_id),Some(text(&old,"id")?),Some(&epoch),Some(text(body,"worker_id")?),Some(&seconds)])?.ok_or(Error::Conflict)?;

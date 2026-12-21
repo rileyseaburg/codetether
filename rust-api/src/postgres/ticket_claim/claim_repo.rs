@@ -28,6 +28,7 @@ pub fn claim_next_ticket(c: &mut Session, actor: &Actor, board_id_or_key: &str, 
 }
 fn claim(c: &mut Session, actor: &Actor, key: &str, body: &Object, next: bool) -> Result<Option<Object>, Error> {
     validate(body,"claim")?;
+    crate::postgres::tenant_stop::admit(c, &actor.tenant_id)?;
     if key.is_empty() || key.len()>1024 || key.contains('\0') { return Err(Error::Invalid); }
     let role = ClaimRole::parse(optional(body,"role")?.unwrap_or("implement")).ok_or(Error::Invalid)?;
     let categories = ["backlog","ready","in_review","changes_requested"].into_iter()

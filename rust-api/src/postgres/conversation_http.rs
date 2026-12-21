@@ -261,7 +261,7 @@ impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
                     return Some(detail(503, "local_agent_credentials_unavailable"));
                 }
                 let selected = if let Some(runtime) = self.local_runtime {
-                    runtime.agent(port).map_err(|_| ())
+                    runtime.session_agent(&workspace, port).map_err(|_| ())
                 } else {
                     LocalAgent::new(address, std::time::Duration::from_secs(30))
                         .and_then(|agent| agent.with_bearer(self.local_bearer.unwrap()))

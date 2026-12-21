@@ -981,6 +981,42 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
         stop_request.target="/v1/agent/workspaces/w1/interrupt".into();let interrupted=stop(&stop_request);assert_eq!(interrupted.status,200);assert!(String::from_utf8(interrupted.body).unwrap().contains("owned_process_termination"));
         assert!(pending.join().unwrap().is_err(),"interrupt must release the in-flight prompt connection");
         assert_eq!(stop(&stop_request).status,501);
+        let switch = |who: &Identity, enabled: bool| {
+            codetether_api::postgres::tenant_stop_http::handle(&Request {
+                method: "POST".into(), target: "/v1/tenants/me/kill-switch".into(),
+                headers: vec![codetether_api::http::Header { name: "content-type".into(), value: b"application/json".to_vec() }],
+                trailers: vec![], body: format!(r#"{{"enabled":{enabled}}}"#).into_bytes(),
+            }, who, codetether_api::postgres::loop_http::Services {database:&database,opa:&opa,roles:&roles})
+        };
+        let mut viewer=identity.0.clone();
+        viewer.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())]));
+        assert_eq!(switch(&Identity(viewer),true).status,403);
+        let agent=runtime.start(&launch_workspace).unwrap();
+        let session=launch_workspace.bind_session("s1",&reads).unwrap();
+        assert_eq!(switch(&identity,true).status,200);
+        let polls=runtime.status().unwrap().polls;
+        let deadline=Instant::now()+Duration::from_secs(5);
+        while runtime.status().unwrap().polls==polls {
+            assert!(Instant::now()<deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(agent.details(&session).is_ok(), "idle agent must remain alive");
+        assert_eq!(switch(&identity,false).status,200);
+        std::fs::rename(&blocked,db.dir.join("first-prompt-blocked")).unwrap();
+        std::thread::scope(|scope| {
+            let pending=scope.spawn(|| agent.resume(&session,Some(&Object::from([
+                ("content".into(),Value::String("Block until interrupted".into()))
+            ]))));
+            let deadline=Instant::now()+Duration::from_secs(5);
+            while !blocked.exists(){assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}
+            let response=switch(&identity,true);
+            assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+            assert!(pending.join().unwrap().is_err());
+            assert!(Instant::now()<deadline);
+        });
+        assert_eq!(endpoint.handle(&request,&now).unwrap().status,409);
+        assert_eq!(switch(&identity,false).status,200);
+        assert_eq!(runtime.stop(&launch_workspace).unwrap(),None);
         setup.query("INSERT INTO workspaces(id,name,path,tenant_id) VALUES('local-remove','Local removal',$1,'t1')",&[Some(db.dir.to_str().unwrap())]).unwrap();
         let local_remove=access::authorize_workspace("local-remove",&identity,&reads,&opa,&roles).unwrap();
         runtime.start(&local_remove).unwrap();
@@ -3766,6 +3802,37 @@ fn exercise_conversation_runtime(
     heartbeat_probe.batch("DROP TRIGGER reject_native_heartbeat ON workers; DROP FUNCTION reject_native_heartbeat();").unwrap();
     heartbeat_probe.batch("INSERT INTO tasks(id,title,prompt,status,tenant_id,metadata) VALUES ('http-claim','claim','Prompt','pending','t1','{}'),('http-claim-foreign','foreign','Prompt','pending','t2','{}');").unwrap();
     let claim_path = "/v1/agent/tasks/http-claim/claim";
+    {
+        let path = "/v1/tenants/me/kill-switch";
+        let stop = br#"{"enabled":true}"#;
+        assert_eq!(anonymous.post_json(path, stop).unwrap().status, 401);
+        assert_eq!(client.post_json(path, br#"{"enabled":true,"tenant_id":"t2"}"#).unwrap().status, 422);
+        heartbeat_probe.batch("INSERT INTO sessions(id,workspace_id,tenant_id,worker_status) VALUES
+            ('stop1','w1','t1','running'),('stop2','w1',NULL,'pending'),('stop3','w2','t2','running'),
+            ('stop4','w1','t2','running'),('stop5','w1','t1','completed');
+            INSERT INTO tasks(id,title,prompt,status,tenant_id,worker_id) VALUES
+            ('stop-own','a','a','running','t1','worker-two'),('stop-other','b','b','running','t2','worker-one');
+            INSERT INTO task_runs(id,task_id,status,tenant_id,lease_owner) VALUES
+            ('stop-a','stop-own','running','t1','worker-two'),('stop-b','stop-other','running','t2','worker-one')").unwrap();
+        let before = client.get_json(path).unwrap();
+        assert_eq!(before.status, 200);
+        assert!(String::from_utf8_lossy(&before.body).contains("\"active_sessions\":1"));
+        for _ in 0..2 {
+            let response = client.post_json(path, stop).unwrap();
+            assert_eq!(response.status, 200, "{}",String::from_utf8_lossy(&response.body));
+            let status = client.get_json(path).unwrap();
+            assert_eq!(status.status, 200);
+            assert!(String::from_utf8_lossy(&status.body).contains("\"enabled\":true"));
+            assert!(String::from_utf8_lossy(&status.body).contains("\"active_sessions\":0"));
+            assert_eq!(client.post_json(claim_path, b"{}").unwrap().status, 409);
+            let runs = client.get_json("/v1/worker/runs").unwrap();
+            assert!(String::from_utf8_lossy(&runs.body).contains("\"stop_worker\":true"));
+        }
+        heartbeat_probe.batch("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('stop6','w1','t1')").unwrap();
+        assert_eq!(heartbeat_probe.query("SELECT id FROM sessions WHERE id LIKE 'stop%' AND worker_status='stopped' ORDER BY id",&[]).unwrap().rows,vec![vec![Some("stop1".into())],vec![Some("stop2".into())],vec![Some("stop6".into())]]);
+        assert_eq!(client.post_json(path, br#"{"enabled":false}"#).unwrap().status, 200);
+        assert_eq!(heartbeat_probe.query("SELECT task_id FROM execution_cancellation_requests WHERE task_id IN ('stop-own','stop-other') AND acknowledged_at IS NULL", &[]).unwrap().rows, vec![vec![Some("stop-own".into())]]);
+    }
     assert_eq!(anonymous.post_json(claim_path, b"{}").unwrap().status, 401);
     assert_eq!(client.get_json(claim_path).unwrap().status, 405);
     assert_eq!(client.post_json(claim_path, br#"{"worker_id":"worker-one"}"#).unwrap().status, 403);
@@ -3894,7 +3961,7 @@ fn exercise_conversation_runtime(
 
     let completion = format!(r#"{{"run_id":"{run_id}","status":"completed","result":"finished over HTTP","tenant_id":"t2"}}"#);
     let output_path = "/v1/agent/tasks/http-claim/output";
-    let output = format!(r#"{{"run_id":"{run_id}","output":"live progress","event":{{"type":"tool_call"}}}}"#);
+    let output = format!(r#"{{"run_id":"{run_id}","output":"live progress","event":{{"type":"tool_call","payload":{{"name":"inspect","call_id":"call1","input":"private"}}}}}}"#);
     assert_eq!(anonymous.post_json(output_path, output.as_bytes()).unwrap().status,401);
     assert_eq!(client.post_json(output_path, br#"{"output":"missing run"}"#).unwrap().status,422);
     assert_eq!(client.post_json(output_path, output.replace(&run_id,"stale-run").as_bytes()).unwrap().status,409);
@@ -3902,6 +3969,17 @@ fn exercise_conversation_runtime(
     assert_eq!(client.post_json(output_path, output.as_bytes()).unwrap().status,200);
     assert_eq!(anonymous.get_json(output_path).unwrap().status,401);
     assert_eq!(client.get_json("/v1/agent/tasks/http-claim-foreign/output").unwrap().status,404);
+    let actions = "/v1/agent/tasks/http-claim/actions";
+    assert_eq!(anonymous.get_json(actions).unwrap().status,401);
+    assert_eq!(client.get_json("/v1/agent/tasks/http-claim-foreign/actions").unwrap().status,404);
+    assert_eq!(client.post_json(actions,output.as_bytes()).unwrap().status,405);
+    assert_eq!(client.get_json(&format!("{actions}?since=-1")).unwrap().status,422);
+    let page = client.get_json(actions).unwrap();
+    assert_eq!(page.status,200);
+    let summary = String::from_utf8(page.body).unwrap();
+    assert!(summary.contains("\"action_id\":\"call:call1\"") && summary.contains("\"total\":1"));
+    assert!(!summary.contains("live progress") && !summary.contains("private"));
+    assert!(String::from_utf8(client.get_json(&format!("{actions}?since=1")).unwrap().body).unwrap().contains("\"actions\":[]"));
     assert_eq!(client.get_json(&format!("{output_path}?since=-1")).unwrap().status,422);
     let replay=client.get_json(output_path).unwrap();
     assert_eq!(replay.status,200,"{}",String::from_utf8_lossy(&replay.body));
@@ -21318,6 +21396,9 @@ fn exercise_workspace_stream<A:codetether_api::postgres::conversation_runtime::A
     c.batch(r#"INSERT INTO workspaces(id,name,path,tenant_id,status) VALUES ('stream-workspace','Stream','/stream','t1','active'),('stream-foreign','Foreign','/foreign','t2','active');
     INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,result,metadata) VALUES ('workspace-stream-task','t1','stream-workspace','Stream','Prompt','completed','[{"type":"text","content":"completed-result"}]','{"resume_session_id":"stream-session"}');
     INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES ('workspace-stream-task',1,'worker','first-workspace-output','2026-01-01'),('workspace-stream-task',2,'worker','second-workspace-output','2026-01-02');"#).unwrap();
+    c.batch(r#"INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp,event)
+        VALUES ('workspace-stream-task',3,'worker','tool','2026-01-03',
+        '{"type":"message.part.updated","task_id":"wrong-task","properties":{"part":{"type":"tool","tool":"search","state":{"status":"running"}}}}')"#).unwrap();
     c.batch("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,error) VALUES ('workspace-stream-z-failed','t1','stream-workspace','Failed','Prompt','failed','terminal-failure-message')").unwrap();
     let request=|path:&str|Request{method:"GET".into(),target:path.into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
     let path="/v1/agent/workspaces/stream-workspace/events";
@@ -21333,6 +21414,11 @@ fn exercise_workspace_stream<A:codetether_api::postgres::conversation_runtime::A
         let body=receive_native_resume_stream(stream.with_deadline(std::time::SystemTime::now()+Duration::from_millis(1400)).unwrap());
         for needle in ["event: connected","first-workspace-output","second-workspace-output","completed-result","stream-session"] {assert!(body.contains(needle),"missing {needle}: {body}");}
         assert_eq!(body.matches("first-workspace-output").count(),1);
+        let tool = body.lines().find(|line| line.contains(r#""tool_name":"search""#)).expect("stored tool event");
+        assert!(tool.contains(r#""task_id":"workspace-stream-task""#));
+        assert!(tool.contains(r#""workspace_id":"stream-workspace""#));
+        assert!(!tool.contains("wrong-task"));
+        assert_eq!(body.matches("event: part.tool").count(),1);
         assert_eq!(body.matches("completed-result").count(),1);
         assert_eq!(body.matches("terminal-failure-message").count(),1);
         assert_eq!(body.contains("Task completed"),offline);

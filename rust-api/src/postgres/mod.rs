@@ -30,6 +30,8 @@ pub mod execution_timeout;
 pub mod timeout_worker;
 pub mod tenant_http;
 pub mod tenant_admin;
+mod tenant_stop;
+pub mod tenant_stop_http;
 pub mod user_profile;
 pub mod user_api_keys;
 pub mod user_workspaces;

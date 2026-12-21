@@ -331,6 +331,7 @@ impl State {
                 Value::Object(Object::from([
                     ("status".into(), status.clone()),
                     ("task_id".into(), Value::String(id)),
+                    ("workspace_id".into(), Value::String(workspace.into())),
                     (
                         "session_id".into(),
                         row.get("session_id").cloned().unwrap_or(Value::Null),
@@ -357,15 +358,25 @@ impl State {
                 if let Some(Value::Object(event)) = chunk.get("event")
                     && event.contains_key("properties")
                 {
-                    return workspace_events::agent(event, workspace)
+                    return workspace_events::agent_frame(event, workspace, Some((&id, chunk)))
                         .map(Some)
                         .map_err(|_| invalid());
                 }
-                return workspace_events::output(
+                if matches!(chunk.get("event"), Some(Value::Object(_)))
+                    && let [summary] = workspace_events::actions::project(chunk).as_slice()
+                {
+                    let mut fields = summary.clone();
+                    fields.insert("task_id".into(), Value::String(id));
+                    fields.insert("workspace_id".into(), Value::String(workspace.into()));
+                    let name = if optional(&fields, "type") == Some("tool") { "part.tool" } else { "status" };
+                    return frame(name, Value::Object(fields)).map(Some);
+                }
+                return workspace_events::output_frame(
                     string(chunk, "output")?,
                     &id,
                     optional(chunk, "worker_id"),
                     optional(row, "session_id"),
+                    Some((workspace, chunk)),
                 )
                 .map_err(|_| invalid());
             }
@@ -395,6 +406,7 @@ impl State {
                         ),
                     ),
                     ("task_id".into(), Value::String(id.clone())),
+                    ("workspace_id".into(), Value::String(workspace.into())),
                     (
                         "title".into(),
                         row.get("title").cloned().unwrap_or(Value::Null),
@@ -473,6 +485,12 @@ impl State {
                     } else {
                         "message".into()
                     };
+                    // The result may contain worker-provided routing fields.
+                    // Bind both object results and normalized list entries here.
+                    if let Value::Object(fields) = &mut value {
+                        fields.insert("task_id".into(), Value::String(id));
+                        fields.insert("workspace_id".into(), Value::String(workspace.into()));
+                    }
                     return frame(&name, value).map(Some);
                 }
             }
@@ -488,6 +506,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod activity;
     fn row(error: &str) -> Object {
         Object::from([
             ("id".into(), Value::String("task".into())),

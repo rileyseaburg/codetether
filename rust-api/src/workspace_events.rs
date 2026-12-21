@@ -1,5 +1,6 @@
 //! UI event projection for workspace streams. No identity or transport authority
 //! is inferred here: stream callers must authorize before delivering each frame.
+pub(crate) mod actions;
 use crate::{
     http::events::{Event, EventError},
     json::{self, Object, Value},
@@ -34,6 +35,16 @@ fn frame(name: &str, out: Object) -> Result<Event, EventError> {
 
 /// Project an agent `/event` payload into the existing dashboard contract.
 pub fn agent(event: &Object, workspace: &str) -> Result<Event, EventError> {
+    agent_frame(event, workspace, None)
+}
+
+/// Only the durable reader can associate an agent event with a task.
+/// The local agent proxy must never infer one from session or payload fields.
+pub(crate) fn agent_frame(
+    event: &Object,
+    workspace: &str,
+    task: Option<(&str, &Object)>,
+) -> Result<Event, EventError> {
     let empty = Object::new();
     let kind = string(event, "type", "");
     let properties = object(event, "properties", &empty);
@@ -184,6 +195,10 @@ pub fn agent(event: &Object, workspace: &str) -> Result<Event, EventError> {
         }
     };
     out.insert("event_type".into(), text(&name));
+    if let Some((id, chunk)) = task {
+        out.insert("task_id".into(), text(id));
+        bind_action(&mut out, chunk);
+    }
     frame(&name, out)
 }
 
@@ -194,6 +209,16 @@ pub fn output(
     task: &str,
     worker: Option<&str>,
     session: Option<&str>,
+) -> Result<Option<Event>, EventError> {
+    output_frame(line, task, worker, session, None)
+}
+
+pub(crate) fn output_frame(
+    line: &str,
+    task: &str,
+    worker: Option<&str>,
+    session: Option<&str>,
+    workspace: Option<(&str, &Object)>,
 ) -> Result<Option<Event>, EventError> {
     if line.len() > 2 * 1024 * 1024 {
         return Err(EventError::TooLarge);
@@ -251,5 +276,20 @@ pub fn output(
             out.insert("content".into(), text(line));
         }
     }
+    if let Some((id, chunk)) = workspace {
+        out.insert("workspace_id".into(), text(id));
+        bind_action(&mut out, chunk);
+    }
     frame(&name, out).map(Some)
+}
+
+fn bind_action(out: &mut Object, chunk: &Object) {
+    out.remove("action_id");
+    out.remove("output_cursor");
+    if let Some(cursor) = chunk.get("cursor") {
+        out.insert("output_cursor".into(), cursor.clone());
+    }
+    if let [summary] = actions::project(chunk).as_slice() {
+        out.insert("action_id".into(), summary["action_id"].clone());
+    }
 }

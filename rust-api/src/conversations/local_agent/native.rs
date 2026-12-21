@@ -109,6 +109,11 @@ impl LocalAgent {
             "message".into(),
             Value::String(prompt.clone()),
         )])));
+        let active = self
+            .prompts
+            .as_ref()
+            .map(|owner| owner.upgrade().ok_or(Error::Unavailable))
+            .transpose()?;
         let response = self
             .client
             .post_json(
@@ -116,6 +121,7 @@ impl LocalAgent {
                 body.as_bytes(),
             )
             .map_err(|_| Error::OutcomeUnknown)?;
+        drop(active);
         if response.status != 200 {
             return Err(Error::Status(response.status));
         }

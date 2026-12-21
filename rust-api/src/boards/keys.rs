@@ -2,6 +2,17 @@
 //! ```rust
 //! assert!(codetether_api::boards::keys::validate_board_key("DEV"));
 //! ```
+/// Normalize a user-supplied board key by uppercasing and stripping spaces, hyphens, and underscores.
+/// ```rust
+/// assert_eq!(codetether_api::boards::keys::normalize_board_key("new-board"), "NEWBOARD");
+/// ```
+pub fn normalize_board_key(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !matches!(c, '-' | '_' | ' ' | '\t'))
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
 /// Accept 2–16 ASCII letters/digits with an uppercase letter first.
 /// ```rust
 /// assert!(codetether_api::boards::keys::validate_board_key("A2"));

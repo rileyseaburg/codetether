@@ -151,6 +151,7 @@ pub fn claim_send(config: &Config, scope: Scope<'_>) -> Result<Delivery, Error> 
     }
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    super::tenant_stop::admit(&mut c, scope.tenant)?;
     let row=one(&mut c,"WITH changed AS (UPDATE dispatch_operations SET phase='sending',updated_at=NOW() WHERE tenant_id=$1 AND user_id=$2 AND operation_key=$3 AND backend='broker' AND phase='prepared' AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=dispatch_operations.task_id AND t.tenant_id=dispatch_operations.tenant_id AND t.status='pending') RETURNING *) SELECT to_jsonb(changed) FROM changed",&[Some(scope.tenant),Some(scope.user),Some(scope.key)])?.ok_or(Error::Conflict)?;
     let delivery = Delivery {
         task_id: text(&row, "task_id")?.ok_or(Error::Unavailable)?.into(),

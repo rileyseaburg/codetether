@@ -303,6 +303,7 @@ impl Journal {
             return Err(Error::Invalid);
         }
         self.transaction(true,|j|{
+            super::tenant_stop::admit(&mut j.connection, &j.tenant)?;
             let task=j.task()?;authorize(&task)?;j.manifest(manifest,&task)?;
             if let Some(row)=j.row()?{
                 if row.get("manifest")!=Some(&Value::Object(manifest.clone())){return Err(Error::Conflict);}

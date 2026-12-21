@@ -72,7 +72,8 @@ fn claim_inner(
     }
     let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
-    // Lock ordering is worker, task, workspace, then runs. Registration/removal
+    super::tenant_stop::admit(&mut connection, &worker.tenant)?;
+    // Lock ordering is tenant, worker, task, workspace, then runs. Registration/removal
     // cannot change the verified worker's durable tenant during a claim.
     let registered = one(
         &mut connection,

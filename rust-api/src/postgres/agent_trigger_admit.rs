@@ -106,10 +106,10 @@ fn admit_inner(
     }
     one(
         &mut c,
-        "SELECT jsonb_build_object('id',id) FROM tenants WHERE id=$1 FOR UPDATE",
+        "SELECT jsonb_build_object('id',id) FROM tenants WHERE id=$1 AND NOT sessions_stopped FOR UPDATE",
         &[Some(a.scope.tenant)],
     )?
-    .ok_or(Error::Forbidden)?;
+    .ok_or(Error::Conflict)?;
     let budget = one(
         &mut c,
         include_str!("../../sql/finops_guard.sql"),

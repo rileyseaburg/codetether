@@ -5,6 +5,7 @@ SELECT to_jsonb(t) || jsonb_build_object('metadata',
         'required_capabilities',COALESCE(NULLIF(r.required_capabilities,'null'::jsonb),t.metadata->'required_capabilities'),
         'model_ref',COALESCE(r.model_ref,t.metadata->>'model_ref'))))
 FROM tasks t
+JOIN tenants tenant ON tenant.id=t.tenant_id AND NOT tenant.sessions_stopped
 JOIN workers w ON w.worker_id=$1 AND w.tenant_id=$2 AND w.status='active'
 LEFT JOIN workspaces s ON s.id=t.workspace_id AND s.tenant_id=$2 AND s.worker_id=$1
 LEFT JOIN task_runs r ON r.task_id=t.id AND r.status IN ('queued','running')

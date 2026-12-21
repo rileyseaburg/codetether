@@ -31,6 +31,7 @@ pub struct Reservation {
     generation: String,
 }
 pub struct Managed {
+    pub(super) prompts: std::sync::Arc<()>,
     process: crate::conversations::agent_process::Running,
     owner: Option<Reservation>,
 }
@@ -40,6 +41,30 @@ pub enum StopError {
     Persistence(Error),
 }
 impl Managed {
+    // Only a live prompt holds a second strong reference. Never act on a
+    // historical workspace session pointer, port, or registry heartbeat.
+    pub(super) fn stop_requested(&mut self) -> Result<bool, Error> {
+        if std::sync::Arc::strong_count(&self.prompts) == 1 {
+            return Ok(false);
+        }
+        let owner = self.owner.as_mut().ok_or(Error::Unavailable)?;
+        let result = owner
+            .connection
+            .query(
+                "SELECT t.id FROM tenants t JOIN workspaces w ON w.tenant_id=t.id
+             WHERE t.id=$1 AND t.sessions_stopped AND w.id=$2 AND w.agent_generation=$3::uuid
+               AND w.worker_id IS NULL",
+                &[
+                    Some(&owner.tenant),
+                    Some(&owner.workspace),
+                    Some(&owner.generation),
+                ],
+            )
+            .map_err(|_| Error::Unavailable)?;
+        Ok(result.transaction == Transaction::Idle
+            && result.rows == vec![vec![Some(owner.tenant.clone())]]
+            && std::sync::Arc::strong_count(&self.prompts) > 1)
+    }
     pub fn port(&self) -> u16 {
         self.process.port()
     }
@@ -65,7 +90,9 @@ impl Drop for Managed {
 }
 impl Database {
     pub fn from_config(config: &super::usage::Config) -> Result<Self, Error> {
-        Ok(Self { connection: config.connect().map_err(|_| Error::Unavailable)? })
+        Ok(Self {
+            connection: config.connect().map_err(|_| Error::Unavailable)?,
+        })
     }
     pub fn connect(
         path: &Path,
@@ -177,6 +204,7 @@ impl Reservation {
         self.commit_publication()
             .map_err(LaunchError::Persistence)?;
         Ok(Managed {
+            prompts: std::sync::Arc::new(()),
             process: running,
             owner: Some(self),
         })

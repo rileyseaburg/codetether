@@ -157,6 +157,15 @@ pub(super) fn authorize(
     services: &Services<'_>,
     permission: &str,
 ) -> Result<(String, String), Response> {
+    authorize_resource(identity, services, permission, "task_run")
+}
+
+pub(super) fn authorize_resource(
+    identity: &impl IdentityVerifier,
+    services: &Services<'_>,
+    permission: &str,
+    resource: &str,
+) -> Result<(String, String), Response> {
     let user = match identity.verify() {
         Ok(user) => user,
         Err(error) => return Err(access_failure(error)),
@@ -172,7 +181,7 @@ pub(super) fn authorize(
         permission,
         &Object::from([
             ("tenant_id".into(), Value::String(tenant.clone())),
-            ("type".into(), Value::String("task_run".into())),
+            ("type".into(), Value::String(resource.into())),
         ]),
         services.roles,
     ) {

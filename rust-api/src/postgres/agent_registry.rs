@@ -23,6 +23,18 @@ pub struct Reaped {
     pub result: Result<bool, Error>,
 }
 impl Registry {
+    pub(super) fn prompt_tracker(
+        &self,
+        workspace: &WorkspaceBinding,
+        port: u16,
+    ) -> Result<Option<std::sync::Weak<()>>, Error> {
+        let agents = self.agents.lock().map_err(|_| Error::Unavailable)?;
+        let key = (workspace.tenant_id().into(), workspace.id().into());
+        Ok(agents
+            .get(&key)
+            .filter(|agent| agent.port() == port)
+            .map(|agent| std::sync::Arc::downgrade(&agent.prompts)))
+    }
     /// One registry serializes local start/stop operations. Database reservations
     /// separately serialize competing API instances. No launch is retried here.
     pub fn start(
@@ -75,7 +87,15 @@ impl Registry {
         for (key, agent) in agents.iter_mut() {
             match agent.status() {
                 Ok(Some(_)) => exited.push(key.clone()),
-                Ok(None) => (),
+                Ok(None) => match agent.stop_requested() {
+                    Ok(true) => exited.push(key.clone()),
+                    Ok(false) => (),
+                    Err(_) => reports.push(Reaped {
+                        tenant: key.0.clone(),
+                        workspace: key.1.clone(),
+                        result: Err(Error::Unavailable),
+                    }),
+                },
                 Err(error) => reports.push(Reaped {
                     tenant: key.0.clone(),
                     workspace: key.1.clone(),

@@ -22,6 +22,7 @@ pub enum Resumed {
 }
 mod native;
 pub struct LocalAgent {
+    pub(crate) prompts: Option<std::sync::Weak<()>>,
     native: bool,
     client: LocalClient,
 }
@@ -128,6 +129,7 @@ impl LocalAgent {
     }
     pub fn new(address: SocketAddr, timeout: Duration) -> Result<Self, Error> {
         Ok(Self {
+            prompts: None,
             native: false,
             client: LocalClient::new(address, timeout).map_err(|_| Error::InvalidEndpoint)?,
         })

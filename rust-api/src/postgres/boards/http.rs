@@ -42,7 +42,22 @@ pub fn handle(request: &Request, identity: &impl IdentityVerifier, services: Ser
         let tenant = actor.tenant_id.as_str();
         let (status, value) = match (&route, method) {
             (BoardRoute::Collection, "GET") => (200, repo::list_boards(&mut c, tenant, include_archived)?),
-            (BoardRoute::Collection, "POST") => (201, Value::Object(repo::create_board(&mut c, &actor, &body)?)),
+            (BoardRoute::Collection, "POST") => {
+                let mut body = body;
+                let normalized_key = match body.get("key") {
+                    Some(Value::String(key)) => crate::boards::keys::normalize_board_key(key),
+                    _ => return Ok(failure(422, "invalid_board_key: must be 2-16 uppercase letters or digits starting with a letter (e.g. ENG)")),
+                };
+                if !crate::boards::keys::validate_board_key(&normalized_key) {
+                    return Ok(failure(422, "invalid_board_key: must be 2-16 uppercase letters or digits starting with a letter (e.g. ENG)"));
+                }
+                body.insert("key".into(), Value::String(normalized_key));
+                match body.get("name") {
+                    Some(Value::String(name)) if !name.trim().is_empty() && name.chars().count() <= 128 && !name.contains('\0') => {}
+                    _ => return Ok(failure(422, "invalid_board_name: must be 1-128 non-blank characters")),
+                }
+                (201, Value::Object(repo::create_board(&mut c, &actor, &body)?))
+            }
             (BoardRoute::Detail(id), "GET") => match repo::get_board(&mut c, tenant, id)? {
                 Some(row) => (200, Value::Object(row)), None => return Ok(failure(404, "board_not_found")),
             },

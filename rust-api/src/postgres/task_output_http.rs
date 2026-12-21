@@ -14,9 +14,10 @@ use crate::{
 };
 
 pub fn route(path: &str) -> Option<String> {
+    let tail = path.strip_prefix("/v1/agent/tasks/")?;
     crate::conversations::worker_sync_http::segment(
-        path.strip_prefix("/v1/agent/tasks/")?
-            .strip_suffix("/output")?,
+        tail.strip_suffix("/output")
+            .or_else(|| tail.strip_suffix("/actions"))?,
     )
 }
 pub fn handle(
@@ -26,6 +27,11 @@ pub fn handle(
     now: &Timestamp,
 ) -> Option<Response> {
     let task = route(request.path())?;
+    if request.path().ends_with("/actions") && request.method != "GET" {
+        let mut response = failure(405, "method_not_allowed");
+        response.headers.push(("Allow".into(), "GET".into()));
+        return Some(response);
+    }
     Some(match request.method.as_str() {
         "POST" => write(request, identity, services, &task, now),
         "GET" => read(request, identity, services, &task),
@@ -140,7 +146,13 @@ fn read(
         }
     });
     match result {
-        Ok(Some(page)) => no_store(Response::json(200, &Value::Object(page))),
+        Ok(Some(mut page)) => {
+            let only = request.path().ends_with("/actions");
+            if crate::workspace_events::actions::add_page(&mut page, since, only).is_err() && only {
+                return failure(503, "action_page_unavailable");
+            }
+            no_store(Response::json(200, &Value::Object(page)))
+        }
         Ok(None) => failure(404, "task_not_found"),
         Err(e) => error(e),
     }

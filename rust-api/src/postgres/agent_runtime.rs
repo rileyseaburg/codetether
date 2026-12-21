@@ -58,7 +58,7 @@ impl Runtime {
         }
         for port in self.config.first_port..=self.config.last_port {
             let database = agent_start::Database::from_config(&self.config.database)
-            .map_err(Error::Database)?;
+                .map_err(Error::Database)?;
             let process = agent_process::Config {
                 executable: self.config.executable.clone(),
                 environment: self.config.environment.clone(),
@@ -67,7 +67,7 @@ impl Runtime {
                 startup_timeout: self.config.startup_timeout,
             };
             match self.registry.start(database, workspace, &process) {
-                Ok(port) => return self.agent(port),
+                Ok(port) => return self.session_agent(workspace, port),
                 // Only pre-launch contention permits trying another port.
                 Err(agent_registry::Error::Reservation(agent_start::Error::Busy))
                 | Err(agent_registry::Error::Launch(agent_start::LaunchError::Process(
@@ -80,6 +80,18 @@ impl Runtime {
     }
     pub fn agent(&self, port: u16) -> Result<LocalAgent, Error> {
         client(&self.config, port)
+    }
+    pub(super) fn session_agent(
+        &self,
+        workspace: &WorkspaceBinding,
+        port: u16,
+    ) -> Result<LocalAgent, Error> {
+        let mut agent = self.agent(port)?;
+        agent.prompts = self
+            .registry
+            .prompt_tracker(workspace, port)
+            .map_err(Error::Registry)?;
+        Ok(agent)
     }
     pub fn stop(&self, workspace: &WorkspaceBinding) -> Result<Option<bool>, Error> {
         self.registry.stop(workspace).map_err(Error::Registry)

@@ -94,6 +94,7 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
         "/v1/queue/my",
         "/v1/queue/runs",
         "/v1/queue/runs/run-1",
+        "/v1/worker/connected",
         "/v1/tenants/signup",
     ];
     let responses: Vec<_> = paths.iter().map(|path| client.get_json(path)).collect();
@@ -104,8 +105,8 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
     assert!(card.contains("/v1/a2a"));
     assert!(card.contains("protocolVersion"));
     let statuses: Vec<_> = responses.into_iter().map(|r| r.unwrap().status).collect();
-    assert_eq!(statuses, [200, 200, 503, 404, 410, 401, 401, 401, 401, 401, 401, 401, 503]);
-    assert_eq!(calls.load(Ordering::SeqCst), 7);
+    assert_eq!(statuses, [200, 200, 503, 404, 410, 401, 401, 401, 401, 401, 401, 401, 401, 503]);
+    assert_eq!(calls.load(Ordering::SeqCst), 8);
     assert!(dropped.load(Ordering::SeqCst));
 }
 #[test]

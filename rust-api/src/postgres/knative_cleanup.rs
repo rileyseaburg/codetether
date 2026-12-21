@@ -180,6 +180,7 @@ pub(super) fn check_new_work(
     tenant: &str,
     workspace: &str,
 ) -> Result<(), Error> {
+    super::tenant_stop::admit(c, tenant)?;
     if one(c, "SELECT jsonb_build_object('blocked',true) FROM knative_cleanup_operations WHERE tenant_id=$1 AND workspace_id=$2 AND phase<>'completed' LIMIT 1", &[Some(tenant),Some(workspace)])?.is_some() {
         return Err(Error::Conflict);
     }

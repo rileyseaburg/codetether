@@ -7031,6 +7031,52 @@ identity/OPA check; revocation rolls back the transaction. An uncertain commit
 returns an explicit unavailable result rather than claiming the update failed
 without side effects.
 
+### Tenant session kill switch
+
+Migration `181_tenant_session_stop` installs a durable switch. Both methods
+require OPA `admin:manage_tenants` and a verified tenant. The API rejects
+tenant overrides. Use `Content-Type: application/json` for POST.
+
+| Request to `/v1/tenants/me/kill-switch` | Effect |
+| --- | --- |
+| GET | Read the tenant ID, `enabled`, `active_sessions` and `pending_cancellations` |
+| POST `{"enabled":true}` | Stop sessions across every workspace and block new execution |
+| POST `{"enabled":false}` | Reopen admission without reviving stopped sessions or clearing cancellation requests |
+
+Enabling sets nonterminal `sessions.worker_status` to `stopped`, leaves history
+intact, and requests cancellation of running, worker-owned task runs. The
+response counts newly changed sessions and newly requested cancellations.
+Transitions record the authenticated actor in `tenant_session_stop_events`.
+Repeat enables rescan without duplicating requests. After an unknown commit
+outcome, read the switch before retrying. Queued work can run after reopening.
+
+The `active_sessions` count includes tenant sessions marked `running` or
+`active`. The stored status records the administrative stop. Process exit is
+asynchronous. The `pending_cancellations` count tracks unacknowledged requests.
+Keep the switch enabled through shutdown. Updated native workers poll
+`/v1/worker/runs` every five seconds during session execution and exit only
+on a matching worker, task, run and resume attempt. A process exit interrupts
+all work in that process. It leaves cancellation pending because it cannot
+confirm cleanup of descendants. The local process monitor stops only its own
+agents with an in-flight prompt. Idle workers remain registered.
+
+Deploy the API migration and updated agent together. Disconnected or older
+workers, external jobs already launched, and independently managed runtimes
+require separate shutdown verification. Login sessions are unaffected.
+
+To check tenant isolation, status updates, admission, and worker exit, run
+these focused tests from the repository root. The PostgreSQL tests use
+disposable containers and the runtime test requires OPA.
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test migrations
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire native_migrations_initialize_skip_and_rollback_failed_batches -- --ignored
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire native_runtime_over_tcp_rechecks_tenant_ownership -- --ignored --nocapture
+cd codetether-agent
+cargo test --locked --offline -p codetether-a2a-http --lib worker::cancellation
+cargo test --locked --offline -p codetether-native-worker --lib claimed
+```
+
 ## Current user profile
 
 `GET /v1/users/me` now runs in Rust; its duplicate Python handler and response
@@ -8736,6 +8782,12 @@ Worker registration, unregistration, listing, detail, and heartbeat now use the
 native Rust handlers. `/v1/monitor/workers` is an alias of the same authenticated,
 tenant-scoped listing as `/v1/agent/workers`. It preserves listing filters and
 cannot expose the former Python in-memory/Redis fallback catalog.
+
+`GET /v1/worker/connected` requires `workers:read` and returns a `workers`
+array for the verified tenant. Each entry contains `worker_id`, `agent_name`,
+and a UTC `last_heartbeat`. Only active SSE subscriptions on the responding
+API process appear here. The dashboard joins this list to the durable catalog
+by worker ID.
 
 The duplicate Python routes, registration model, worker capability helper, and
 unused agent-definition persistence helpers have been deleted. Capability tests

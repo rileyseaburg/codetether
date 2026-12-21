@@ -31,8 +31,7 @@ fn input(role: &str, action: &str, tenant: &str, source: &str, scopes: &[&str]) 
     };
     input
 }
-#[test]
-fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
+fn isolated_opa() -> (Process, std::sync::Arc<Opa>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     drop(listener);
@@ -68,6 +67,12 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(ready, "isolated OPA failed to become ready");
+    (process, opa)
+}
+#[test]
+fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
+    let (process, opa) = isolated_opa();
+    let viewer = input("viewer", "tasks:read", "t1", "keycloak", &[]);
     #[cfg(unix)]
     exercise_admin_queue_access(&opa);
     exercise_request_access(&opa);
@@ -264,6 +269,79 @@ fn exercise_request_access(opa: &Opa) {
         };
         assert_eq!(access.check(permission, "synthetic-task"), expected);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn connected_workers_require_read_scope_and_only_show_live_tenant_streams() {
+    use codetether_api::{
+        http::Request,
+        policy::access::IdentityVerifier,
+        postgres::{usage, worker_http},
+        protocol::rpc::tasks::AccessError,
+        timestamp::Timestamp,
+        workers::{ConnectedRegistry, Registration},
+    };
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            let Value::Object(user) = input("viewer", "workers:read", "t1", self.0, &[])["user"].clone()
+            else {
+                panic!()
+            };
+            Ok(user)
+        }
+    }
+    let (_process, opa) = isolated_opa();
+    let database = usage::Config {
+        password: None,
+        endpoint: usage::Endpoint::Unix("/nonexistent/codetether-test-socket".into()),
+        user: "test".into(),
+        database: "test".into(),
+        timeout: Duration::from_secs(1),
+    };
+    let workers = ConnectedRegistry::new(2, 8).unwrap();
+    // The HTTP runtime supplies naive UTC, which browsers would parse as local time.
+    let now = Timestamp::from_value(&Value::String("1970-01-01T00:00:00".into())).unwrap();
+    let connect = |tenant: &str| {
+        let registration = Registration {
+            tenant: tenant.into(),
+            id: format!("worker-{tenant}"),
+            agent_name: "Builder".into(),
+            codebases: vec![],
+            capabilities: vec![],
+        };
+        workers.connect(registration, &now, None).unwrap()
+    };
+    let local = connect("t1");
+    let _foreign = connect("t2");
+    let list = |source| worker_http::handle(
+        &Request {
+            method: "GET".into(), target: "/v1/worker/connected".into(),
+            headers: vec![], trailers: vec![], body: vec![],
+        },
+        &Identity(source),
+        worker_http::Services {
+            database: &database,
+            opa: &opa,
+            roles: &Default::default(),
+            workers: &workers,
+        },
+        &now,
+    ).expect("connected worker route");
+    assert_eq!(list("api_key").status, 403);
+    let response = list("keycloak");
+    assert_eq!(response.status, 200);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        body["workers"],
+        json::parse(r#"[{"worker_id":"worker-t1","agent_name":"Builder","last_heartbeat":"1970-01-01T00:00:00Z"}]"#).unwrap()
+    );
+    drop(local);
+    assert_eq!(list("keycloak").body, br#"{"workers":[]}"#);
 }
 
 fn exercise_workspace_access(opa: &Opa) {

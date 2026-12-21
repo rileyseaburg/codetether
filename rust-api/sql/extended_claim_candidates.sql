@@ -2,6 +2,7 @@ SELECT jsonb_build_object('task_id',t.id,'run_id',r.id,
     'model_ref',COALESCE(r.model_ref,t.metadata->>'model_ref',t.model))
 FROM task_runs r
 JOIN tasks t ON t.id=r.task_id AND t.tenant_id=$2
+JOIN tenants tenant ON tenant.id=t.tenant_id AND NOT tenant.sessions_stopped
 JOIN workers w ON w.worker_id=$1 AND w.tenant_id=$2 AND w.status='active'
 WHERE (r.tenant_id=$2 OR r.tenant_id IS NULL)
     AND t.status IN ('pending','assigned','running')

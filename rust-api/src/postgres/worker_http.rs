@@ -14,6 +14,8 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+const CONNECTED: &str = "/v1/worker/connected";
+
 pub struct Services<'a> {
     pub database: &'a Config,
     pub opa: &'a Opa,
@@ -22,7 +24,10 @@ pub struct Services<'a> {
 }
 /// None means unrelated or malformed; Some(None) is the collection route.
 pub fn route(path: &str) -> Option<Option<String>> {
-    if matches!(path, "/v1/agent/workers" | "/v1/monitor/workers") {
+    if matches!(
+        path,
+        "/v1/agent/workers" | "/v1/monitor/workers" | CONNECTED
+    ) {
         return Some(None);
     }
     let raw = path.strip_prefix("/v1/agent/workers/")?;
@@ -79,6 +84,39 @@ pub fn handle(
         let mut response = failure(405, "method_not_allowed");
         response.headers.push(("Allow".into(), "GET".into()));
         return Some(response);
+    }
+    if request.path() == CONNECTED {
+        if request.target != CONNECTED || !request.body.is_empty() {
+            return Some(failure(422, "invalid_connected_workers_request"));
+        }
+        // Only a live subscription counts. A recent database heartbeat alone
+        // cannot receive a task over the worker stream.
+        let Ok(snapshot) = services.workers.snapshot(tenant) else {
+            return Some(failure(503, "worker_listing_unavailable"));
+        };
+        let mut workers = Vec::with_capacity(snapshot.len());
+        for worker in snapshot {
+            let Ok(heartbeat) =
+                crate::timestamp::ProtoTimestamp::from_stored(&worker.last_heartbeat)
+            else {
+                return Some(failure(503, "worker_listing_unavailable"));
+            };
+            workers.push(Value::Object(Object::from([
+                ("worker_id".into(), Value::String(worker.registration.id)),
+                (
+                    "agent_name".into(),
+                    Value::String(worker.registration.agent_name),
+                ),
+                (
+                    "last_heartbeat".into(),
+                    Value::String(heartbeat.as_str().into()),
+                ),
+            ])));
+        }
+        return Some(no_store(Response::json(
+            200,
+            &Value::Object(Object::from([("workers".into(), Value::Array(workers))])),
+        )));
     }
     let filter = if worker_id.is_some() {
         // Direct lookup must also find stale/offline workers. Collection filters
