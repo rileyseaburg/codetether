@@ -112,6 +112,32 @@ for (const failing of ['worker', 'ui']) {
     });
 }
 
+test('SPIRE startup confines the relay capability to the worker and closes it on shutdown', async () => {
+    const launches = [];
+    const result = await supervise(process.execPath, ['-e', ready + alive],
+        process.execPath, ['-e', 'process.exit(0)'], {
+            worker: { command: 'test-worker', name: 'coder', credentials: async () => 'fixture-svid' },
+            env: { CODETETHER_WORKER_ID: 'registered' },
+            timeout: 3000, log: () => {}, probe: async () => true,
+            spawn(command, args, options) {
+                launches.push({ args, env: options.env });
+                return command === 'test-worker' ? spawn(process.execPath, ['-e', alive], options)
+                    : spawn(command, args, options);
+            },
+        });
+    assert.equal(result, 0);
+    const [api, worker, ui] = launches;
+    assert.equal(api.env.CODETETHER_TOKEN, undefined);
+    assert.equal(ui.env.CODETETHER_TOKEN, undefined);
+    assert.equal(ui.env.CODETETHER_DEV_API_URL, 'http://127.0.0.1:41234');
+    assert.equal(worker.env.CODETETHER_WORKER_ID, 'registered');
+    assert.match(worker.env.CODETETHER_TOKEN, /^[a-f0-9]{64}$/);
+    assert.ok(!worker.args.join(' ').includes(worker.env.CODETETHER_TOKEN));
+    assert.ok(!JSON.stringify(launches).includes('fixture-svid'));
+    assert.notEqual(worker.args[2], ui.env.CODETETHER_DEV_API_URL);
+    await assert.rejects(fetch(worker.args[2]));
+});
+
 test('waits through failed liveness probes before launching the UI', async () => {
     let attempts = 0;
     const { done, launched } = run(ready + alive, 'process.exit(0)', {
