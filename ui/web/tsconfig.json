@@ -43,8 +43,8 @@
     ".next/instances/3001/dev/types/**/*.ts",
     ".next/instances/3003/types/**/*.ts",
     ".next/instances/3003/dev/types/**/*.ts",
-    "node_modules/.cache/task-grid-3107/types/**/*.ts",
-    "node_modules/.cache/task-grid-3107/dev/types/**/*.ts"
+    ".next/instances/3005/types/**/*.ts",
+    ".next/instances/3005/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

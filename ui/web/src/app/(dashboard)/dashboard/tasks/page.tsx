@@ -1,9 +1,17 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import dynamic from 'next/dynamic'
 import { RefreshCw } from 'lucide-react'
 import { TaskGrid, TaskPager, AgentDetails } from './TaskGrid'
-import { initialQuery, readPage, taskParams, type TaskQuery, type Task } from './taskPage'
+import { ProjectBus } from './ProjectBus'
+import {
+  initialQuery,
+  readPage,
+  taskParams,
+  type TaskQuery,
+  type Task,
+} from './taskPage'
 import { useSession } from 'next-auth/react'
 import {
   Dialog,
@@ -14,12 +22,15 @@ import {
 import { useWorkspaces } from '../sessions/hooks/useWorkspaces'
 import { listAllTasksV1AgentTasksGet } from '@/lib/api'
 import { useTenantApi } from '@/hooks/useTenantApi'
+import { useVisibilityInterval } from '@/hooks/useVisibilityInterval'
 import { getApiAuth, subscribeToAuthChanges } from '@/lib/auth-token'
 import { watchTaskOutput } from '@/lib/task-output-stream'
 import { taskRequestError } from '@/lib/task-queue-response'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import remarkBreaks from 'remark-breaks'
+
+const TaskResultMarkdown = dynamic(
+  () => import('./TaskResultMarkdown').then((m) => m.TaskResultMarkdown),
+  { ssr: false },
+)
 
 interface DispatchTaskRequest {
   title: string
@@ -307,25 +318,37 @@ export default function TasksPage() {
   const { workspaces } = useWorkspaces()
   const { data: session, status: authStatus } = useSession()
   const [authRevision, setAuthRevision] = useState(0)
-  useEffect(() => subscribeToAuthChanges(() => setAuthRevision((value) => value + 1)), [])
+  useEffect(
+    () => subscribeToAuthChanges(() => setAuthRevision((value) => value + 1)),
+    [],
+  )
   const { token, tenantId } = getApiAuth(session)
   const { apiUrl } = useTenantApi()
-  const request = useMemo(() => ({
-    baseUrl: apiUrl,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(tenantId && { 'X-Tenant-ID': tenantId }),
-    },
-  }), [apiUrl, token, tenantId])
+  const request = useMemo(
+    () => ({
+      baseUrl: apiUrl,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(tenantId && { 'X-Tenant-ID': tenantId }),
+      },
+    }),
+    [apiUrl, token, tenantId],
+  )
   const [loaded, setLoaded] = useState<{
     query: TaskQuery
     request: typeof request
     tasks: Task[]
     total?: number
   }>()
-  const hasLoaded = loaded?.request === request && loaded.query === query
-  const tasks = hasLoaded ? loaded.tasks : []
-  const selectedTask = tasks.find(task => task.id === expandedId)
+  // Keep the pager mounted between pages so keyboard focus and retries work.
+  const sameQueue =
+    loaded?.request === request &&
+    loaded.query.workspace === query.workspace &&
+    loaded.query.status === query.status &&
+    loaded.query.size === query.size
+  const hasLoaded = sameQueue && loaded.query === query
+  const tasks = sameQueue ? loaded.tasks : []
+  const selectedTask = tasks.find((task) => task.id === expandedId)
   const { status: filter, workspace: selectedWorkspace } = query
   function changeQuery(change: Partial<TaskQuery>) {
     setExpandedId(null)
@@ -443,7 +466,9 @@ export default function TasksPage() {
         }
         setLoaded({ ...page, query, request })
         setLoadError(null)
-        setExpandedId(current => page.tasks.some(task => task.id === current) ? current : null)
+        setExpandedId((current) =>
+          page.tasks.some((task) => task.id === current) ? current : null,
+        )
       } catch (error) {
         if (loadController.current === controller) {
           setLoadError(
@@ -485,6 +510,9 @@ export default function TasksPage() {
 
         const response = await fetch(`${apiUrl}/v1/tasks/dispatch`, {
           method: 'POST',
+          // Omit browser cookies so Auth.js session cookies on the same-origin
+          // proxy do not exceed rust-api's header line limit (HTTP 431).
+          credentials: 'omit',
           headers,
           body: JSON.stringify(request),
           signal: controller.signal,
@@ -578,18 +606,20 @@ export default function TasksPage() {
   useEffect(() => {
     if (authStatus === 'loading') return
     void loadTasks(true)
-    const interval = token
-      ? setInterval(() => void loadTasks(), 5000)
-      : undefined
     return () => {
-      clearInterval(interval)
       loadController.current?.abort()
       loadController.current = null
     }
   }, [loadTasks, token, authStatus])
 
+  useVisibilityInterval(
+    () => {
+      void loadTasks()
+    },
+    authStatus !== 'loading' && token ? 5000 : null,
+  )
+
   const selectedTaskId = selectedTask?.id ?? null
-  const selectedTaskStatus = selectedTask?.status ?? null
   const selectedTaskAgentType = selectedTask?.agent_type ?? null
 
   useEffect(() => {
@@ -612,8 +642,7 @@ export default function TasksPage() {
       ...INITIAL_SWARM_MONITOR,
       subtasks: {},
       recentLines: [],
-    })
-    )
+    }))
     if (!token) {
       updateTaskSwarmMonitor(taskId, (prev) => ({
         ...prev,
@@ -640,14 +669,17 @@ export default function TasksPage() {
           updateTaskSwarmMonitor(taskId, (prev) => ({ ...prev, connected }))
         }
       },
-      onError: (error) => updateTaskSwarmMonitor(taskId, (prev) => ({
-        ...prev, error: error ?? undefined,
-      })),
-      onDone: (status) => updateTaskSwarmMonitor(taskId, (prev) => ({
-        ...prev,
-        connected: false,
-        status: status === 'completed' ? 'completed' : 'failed',
-      })),
+      onError: (error) =>
+        updateTaskSwarmMonitor(taskId, (prev) => ({
+          ...prev,
+          error: error ?? undefined,
+        })),
+      onDone: (status) =>
+        updateTaskSwarmMonitor(taskId, (prev) => ({
+          ...prev,
+          connected: false,
+          status: status === 'completed' ? 'completed' : 'failed',
+        })),
     })
     return () => controller.abort()
   }, [
@@ -681,12 +713,14 @@ export default function TasksPage() {
             Low
           </span>
         )
-      default:
+      case 2:
         return (
           <span className="rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-800">
             Normal
           </span>
         )
+      default:
+        return priority ?? '—'
     }
   }
 
@@ -751,7 +785,7 @@ export default function TasksPage() {
             Tasks
           </h1>
           <p className="mt-2 max-w-xl text-sm leading-6 text-gray-600 dark:text-gray-400">
-            Follow work in progress and read the results, all in one place.
+            Open a task to follow agent activity, review a failure or read the result.
           </p>
         </div>
         <button
@@ -777,90 +811,130 @@ export default function TasksPage() {
       >
         {dispatchNotice}
       </div>
-      <section aria-label="Task queue" aria-busy={isLoading} className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
+      <section
+        aria-label="Task queue"
+        aria-busy={isLoading}
+        className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 p-3 dark:border-gray-700">
-          <div role="group" aria-label="Task status" className="flex flex-wrap gap-1">
-            {['all', 'pending', 'queued', 'assigned', 'running', 'completed', 'failed', 'cancelled'].map(status => (
-              <button key={status} type="button" aria-pressed={filter === status}
+          <div
+            role="group"
+            aria-label="Task status"
+            className="flex flex-wrap gap-1"
+          >
+            {[
+              'all',
+              'pending',
+              'queued',
+              'assigned',
+              'running',
+              'completed',
+              'failed',
+              'cancelled',
+            ].map((status) => (
+              <button
+                key={status}
+                type="button"
+                aria-pressed={filter === status}
                 onClick={() => changeQuery({ status })}
-                className="rounded-md px-2.5 py-2 text-xs font-medium text-gray-600 capitalize hover:bg-gray-100 aria-pressed:bg-cyan-50 aria-pressed:text-cyan-800 aria-pressed:ring-1 aria-pressed:ring-cyan-200 aria-pressed:ring-inset dark:text-gray-300 dark:hover:bg-gray-800 dark:aria-pressed:bg-cyan-950 dark:aria-pressed:text-cyan-200 dark:aria-pressed:ring-cyan-900">
+                className="rounded-md px-2.5 py-2 text-xs font-medium text-gray-600 capitalize hover:bg-gray-100 aria-pressed:bg-cyan-50 aria-pressed:text-cyan-800 aria-pressed:ring-1 aria-pressed:ring-cyan-200 aria-pressed:ring-inset dark:text-gray-300 dark:hover:bg-gray-800 dark:aria-pressed:bg-cyan-950 dark:aria-pressed:text-cyan-200 dark:aria-pressed:ring-cyan-900"
+              >
                 {status.charAt(0).toUpperCase() + status.slice(1)}
               </button>
             ))}
           </div>
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:min-w-56">
-            <select aria-label="Filter tasks by workspace" value={selectedWorkspace}
-              onChange={event => changeQuery({ workspace: event.target.value })}
-              className="min-w-0 flex-1 rounded-md border border-gray-200 bg-white py-2 pr-8 pl-3 text-sm text-gray-700 sm:max-w-56 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300">
+            <select
+              aria-label="Filter tasks by workspace"
+              value={selectedWorkspace}
+              onChange={(event) =>
+                changeQuery({ workspace: event.target.value })
+              }
+              className="min-w-0 flex-1 rounded-md border border-gray-200 bg-white py-2 pr-8 pl-3 text-sm text-gray-700 sm:max-w-56 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+            >
               <option value="all">All workspaces</option>
-              {workspaces.map(ws => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
+              {workspaces.map((ws) => (
+                <option key={ws.id} value={ws.id}>
+                  {ws.name}
+                </option>
+              ))}
             </select>
-            <button type="button" aria-label="Refresh tasks" title="Refresh tasks"
-              disabled={!token || isLoading} onClick={() => void loadTasks(true)}
-              className="rounded-md border border-gray-200 p-2 text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800">
+            <button
+              type="button"
+              aria-label="Refresh tasks"
+              title="Refresh tasks"
+              disabled={!token || isLoading}
+              onClick={() => void loadTasks(true)}
+              className="rounded-md border border-gray-200 p-2 text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+            >
               <RefreshCw className="size-4" />
             </button>
           </div>
         </div>
-            {loadError && (
-              <div
-                role="alert"
-                className="m-4 rounded-md bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200"
-              >
-                <p>{loadError}</p>
-                {hasLoaded && tasks.length > 0 && (
-                  <p>
-                    Previously loaded tasks are shown; their status may be out
-                    of date.
-                  </p>
-                )}
-                {token ? (
-                  <button
-                    type="button"
-                    disabled={isLoading}
-                    onClick={() => void loadTasks(true)}
-                    className="mt-2 underline disabled:opacity-50"
-                  >
-                    Retry loading tasks
-                  </button>
-                ) : (
-                  <a
-                    href="/login?callbackUrl=%2Fdashboard%2Ftasks"
-                    className="mt-2 inline-block underline"
-                  >
-                    Sign in
-                  </a>
-                )}
-              </div>
+        {loadError && (
+          <div
+            role="alert"
+            className="m-4 rounded-md bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200"
+          >
+            <p>{loadError}</p>
+            {tasks.length > 0 && (
+              <p>Previously loaded tasks are shown and may be out of date.</p>
             )}
-            {isLoading && (
-              <p
-                role="status"
-                className="p-4 text-sm text-gray-600 dark:text-gray-300"
+            {token ? (
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => void loadTasks(true)}
+                className="mt-2 underline disabled:opacity-50"
               >
-                {hasLoaded ? 'Refreshing tasks…' : 'Loading tasks…'}
-              </p>
+                Retry loading tasks
+              </button>
+            ) : (
+              <a
+                href="/login?callbackUrl=%2Fdashboard%2Ftasks"
+                className="mt-2 inline-block underline"
+              >
+                Sign in
+              </a>
             )}
-            {tasks.length === 0 && hasLoaded && !loadError && !isLoading && (
-                <div className="p-8 text-center text-gray-500 dark:text-gray-400">
-                  <ClipboardIcon className="mx-auto h-12 w-12 text-gray-400" />
-                  <p className="mt-2 text-sm">
-                    {filter === 'all' && selectedWorkspace === 'all'
-                      ? 'No tasks yet. Create a task to get started.'
-                      : 'No tasks match these filters.'}
-                  </p>
-                  {(filter !== 'all' || selectedWorkspace !== 'all') && (
-                    <button
-                      type="button"
-                      onClick={() => changeQuery({status: 'all', workspace: 'all'})}
-                      className="mt-2 text-sm underline"
-                    >
-                      Clear filters
-                    </button>
-                  )}
-                </div>
-              )}
-        <TaskGrid tasks={tasks} workspaces={workspaces} expandedId={expandedId}
+          </div>
+        )}
+        {isLoading && (
+          <p
+            role="status"
+            className={
+              tasks.length
+                ? 'sr-only'
+                : 'p-4 text-sm text-gray-600 dark:text-gray-300'
+            }
+          >
+            {hasLoaded ? 'Refreshing tasks…' : 'Loading tasks…'}
+          </p>
+        )}
+        {tasks.length === 0 && hasLoaded && !loadError && !isLoading && (
+          <div className="p-8 text-center text-gray-500 dark:text-gray-400">
+            <ClipboardIcon className="mx-auto h-12 w-12 text-gray-400" />
+            <p className="mt-2 text-sm">
+              {filter === 'all' && selectedWorkspace === 'all'
+                ? 'No tasks yet. Create a task to get started.'
+                : 'No tasks match these filters.'}
+            </p>
+            {(filter !== 'all' || selectedWorkspace !== 'all') && (
+              <button
+                type="button"
+                onClick={() => changeQuery({ status: 'all', workspace: 'all' })}
+                className="mt-2 text-sm underline"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        )}
+        <TaskGrid
+          tasks={tasks}
+          workspaces={workspaces}
+          expandedId={expandedId}
+          page={sameQueue ? loaded.query.page : 1}
           onToggle={(task, button) => {
             if (expandedId === task.id) {
               setExpandedId(null)
@@ -871,26 +945,45 @@ export default function TasksPage() {
             if (window.matchMedia('(max-width: 1023px)').matches) {
               requestAnimationFrame(() => detailsHeading.current?.focus())
             }
-          }}>
+          }}
+        >
           {selectedTask && (
-            <div id="task-details" className="min-w-0 rounded-lg border border-gray-200 bg-white p-4 break-words sm:p-5 dark:border-gray-800 dark:bg-gray-900">
-          <button
-            type="button"
-            onClick={() => {
-              setExpandedId(null)
-              requestAnimationFrame(() => selectedTaskButton.current?.focus())
-            }}
-              className="mb-2 inline-flex min-h-10 items-center gap-2 text-sm font-medium text-cyan-800 hover:underline lg:hidden dark:text-cyan-300"
+            <div
+              id="task-details"
+              className="min-w-0 rounded-lg border border-gray-200 bg-white p-4 break-words sm:p-5 dark:border-gray-800 dark:bg-gray-900"
             >
-              <span aria-hidden="true">←</span> Back to task queue
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExpandedId(null)
+                  requestAnimationFrame(() =>
+                    selectedTaskButton.current?.focus(),
+                  )
+                }}
+                className="mb-2 inline-flex min-h-10 items-center gap-2 text-sm font-medium text-cyan-800 hover:underline lg:hidden dark:text-cyan-300"
+              >
+                <span aria-hidden="true">←</span> Back to task queue
+              </button>
               <h2
                 ref={detailsHeading}
                 tabIndex={-1}
-                className="text-xl leading-8 font-semibold tracking-tight break-words text-gray-950 focus-visible:outline-cyan-500 sm:text-2xl dark:text-white"
+                className="mb-4 scroll-mt-24 text-base leading-6 font-semibold tracking-tight break-words text-gray-950 focus-visible:outline-cyan-500 sm:text-lg dark:text-white"
               >
-                {selectedTask.title || selectedTask.prompt?.slice(0,70) || 'Untitled task'}
+                {selectedTask.title ||
+                  selectedTask.prompt?.slice(0, 70) ||
+                  'Untitled task'}
               </h2>
+              {selectedTask.workspace_id && token && (
+                <ProjectBus
+                  key={JSON.stringify([selectedTask.id, selectedTask.workspace_id, tenantId, apiUrl])}
+                  taskId={selectedTask.id}
+                  workspaceId={selectedTask.workspace_id}
+                  workspaceName={workspaces.find(ws => ws.id === selectedTask.workspace_id)?.name}
+                  apiUrl={apiUrl}
+                  token={token}
+                  tenantId={tenantId ?? undefined}
+                />
+              )}
               <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(17rem,35%)]">
                 <div className="min-w-0 space-y-4">
                   {selectedTask.error && (
@@ -915,17 +1008,17 @@ export default function TasksPage() {
                     </h3>
                     {selectedTask.result ? (
                       <div className="max-w-prose text-sm leading-7 break-words text-gray-700 dark:text-gray-200 [&_a]:text-cyan-700 [&_a]:underline dark:[&_a]:text-cyan-300 [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:my-5 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:my-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:my-3 [&_h3]:font-semibold [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-gray-950 [&_pre]:p-4 [&_pre]:text-gray-100 [&_table]:block [&_table]:overflow-x-auto [&_td]:border [&_td]:border-gray-200 [&_td]:p-2 [&_th]:border [&_th]:border-gray-200 [&_th]:p-2 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-5">
-                        <ReactMarkdown
-                          remarkPlugins={[remarkGfm, remarkBreaks]}
-                        >
-                          {parseTaskResult(selectedTask.result)}
-                        </ReactMarkdown>
+                        <TaskResultMarkdown
+                          content={parseTaskResult(selectedTask.result)}
+                        />
                       </div>
                     ) : (
                       <p className="rounded-lg bg-gray-50 p-4 text-sm leading-6 text-gray-500 dark:bg-gray-950 dark:text-gray-400">
                         {selectedTask.status === 'running'
                           ? 'Work is in progress. The result will appear here when it is available.'
-                          : selectedTask.status === 'pending'
+                          : ['pending', 'queued', 'assigned'].includes(
+                                selectedTask.status,
+                              )
                             ? 'This task is waiting to start. Its result will appear here.'
                             : 'No result was returned for this task.'}
                       </p>
@@ -1128,15 +1221,15 @@ export default function TasksPage() {
                         </p>
                       </div>
                       {selectedTask.viaKnative && (
-                          <div className="flex items-center gap-2 rounded bg-indigo-50 p-2 dark:bg-indigo-900/20">
-                            <span className="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-800 dark:text-indigo-200">
-                              Knative
-                            </span>
-                            <span className="text-xs text-gray-600 dark:text-gray-300">
-                              Dispatched via Knative Eventing
-                            </span>
-                          </div>
-                        )}
+                        <div className="flex items-center gap-2 rounded bg-indigo-50 p-2 dark:bg-indigo-900/20">
+                          <span className="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-800 dark:text-indigo-200">
+                            Knative
+                          </span>
+                          <span className="text-xs text-gray-600 dark:text-gray-300">
+                            Dispatched via Knative Eventing
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </details>
                 </div>
@@ -1145,8 +1238,13 @@ export default function TasksPage() {
             </div>
           )}
         </TaskGrid>
-        {hasLoaded && tasks.length > 0 && (
-          <TaskPager query={query} count={tasks.length} total={loaded.total} onChange={changeQuery} />
+        {sameQueue && tasks.length > 0 && (
+          <TaskPager
+            query={loaded.query}
+            count={tasks.length}
+            total={loaded.total}
+            onChange={changeQuery}
+          />
         )}
       </section>
 

@@ -59,8 +59,8 @@ export function Header() {
     <header
       className={`fixed top-0 right-0 left-0 z-50 transition-all duration-300 ${
         isScrolled
-          ? 'bg-white/80 shadow-sm backdrop-blur-lg dark:bg-gray-950/80'
-          : 'bg-transparent'
+          ? 'bg-white/90 shadow-sm backdrop-blur-lg dark:bg-gray-950/90'
+          : 'bg-gray-950/70 backdrop-blur-md'
       }`}
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -82,7 +82,7 @@ export function Header() {
                 />
               </svg>
             </div>
-            <span className="text-xl font-bold tracking-tight text-gray-900 dark:text-white">
+            <span className={`text-xl font-bold tracking-tight ${isScrolled ? 'text-gray-900 dark:text-white' : 'text-white'}`}>
               CodeTether
             </span>
           </Link>
@@ -94,31 +94,31 @@ export function Header() {
           >
             <Link
               href="/#features"
-              className="text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+              className={`text-sm font-medium transition-colors ${isScrolled ? 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white' : 'text-gray-200 hover:text-white'}`}
             >
               Platform
             </Link>
             <Link
               href="/#use-cases"
-              className="text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+              className={`text-sm font-medium transition-colors ${isScrolled ? 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white' : 'text-gray-200 hover:text-white'}`}
             >
               Use cases
             </Link>
             <Link
               href="/#roadmap"
-              className="text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+              className={`text-sm font-medium transition-colors ${isScrolled ? 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white' : 'text-gray-200 hover:text-white'}`}
             >
               Roadmap
             </Link>
             <Link
               href="/#pricing"
-              className="text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+              className={`text-sm font-medium transition-colors ${isScrolled ? 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white' : 'text-gray-200 hover:text-white'}`}
             >
               Pricing
             </Link>
             <a
               href="https://docs.codetether.run"
-              className="text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+              className={`text-sm font-medium transition-colors ${isScrolled ? 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white' : 'text-gray-200 hover:text-white'}`}
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -133,7 +133,7 @@ export function Header() {
               aria-label="CodeTether on GitHub"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+              className={`text-sm font-medium transition-colors ${isScrolled ? 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white' : 'text-gray-200 hover:text-white'}`}
             >
               <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
                 <path

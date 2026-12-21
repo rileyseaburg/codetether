@@ -1,7 +1,4 @@
-'use client'
-
 import Link from 'next/link'
-import { motion } from 'framer-motion'
 
 import { heroMetrics, heroPipeline, heroTrustSignals } from '@/content/marketing'
 import { Badge } from '@/components/ui/badge'
@@ -49,12 +46,7 @@ function TerminalPreview() {
 
 function ControlPlaneCard() {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 24, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.6, delay: 0.25 }}
-      className="relative mx-auto mt-14 max-w-2xl lg:mt-0"
-    >
+    <div className="relative mx-auto mt-14 max-w-2xl lg:mt-0">
       <div className="absolute -inset-6 rounded-[2rem] bg-cyan-500/20 blur-3xl" />
       <Card variant="glass" className="relative overflow-hidden">
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
@@ -83,7 +75,7 @@ function ControlPlaneCard() {
           </div>
         </div>
       </Card>
-    </motion.div>
+    </div>
   )
 }
 
@@ -95,44 +87,28 @@ export function Hero() {
 
       <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-[1.02fr_0.98fr] lg:px-8">
         <div className="mx-auto max-w-3xl text-center lg:mx-0 lg:text-left">
-          <motion.div
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45 }}
-            className="inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-300/10 px-3 py-1.5 text-xs font-medium text-cyan-100"
-          >
+          <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-300/10 px-3 py-1.5 text-xs font-medium text-cyan-100">
             <span className="h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_20px_rgba(103,232,249,0.9)]" />
-            v4.5.7 · Agent runtime today, control plane next
-          </motion.div>
+            v4.5.7 · Rust-native runtime & control plane
+          </div>
 
-          <motion.h1
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.08 }}
+          <h1
             className="mt-8 text-5xl font-bold tracking-tight text-white sm:text-6xl lg:text-7xl"
           >
-            The control plane for{' '}
+            Prompt a task.{' '}
             <span className="bg-gradient-to-r from-cyan-200 via-cyan-400 to-blue-400 bg-clip-text text-transparent">
-              autonomous engineering
+              Ship a reviewed PR.
             </span>
-          </motion.h1>
+          </h1>
 
-          <motion.p
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.16 }}
+          <p
             className="mt-6 text-lg leading-8 text-gray-300 sm:text-xl"
           >
-            CodeTether turns objectives into PRDs, coordinates Ralph and specialized swarms,
-            edits real repositories, controls browsers and infrastructure, and keeps every tool call governed by policy.
-          </motion.p>
+            CodeTether turns a prompt into a tracked ticket, dispatches it to a SPIFFE-authenticated worker on your repo,
+            pushes a branch, and opens a pull request with policy checks and live board updates.
+          </p>
 
-          <motion.div
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.24 }}
-            className="mt-10 flex flex-col items-center gap-4 sm:flex-row lg:justify-start"
-          >
+          <div className="mt-10 flex flex-col items-center gap-4 sm:flex-row lg:justify-start">
             <Link
               href="/register"
               className="inline-flex items-center justify-center rounded-xl bg-cyan-300 px-6 py-3 text-base font-semibold text-gray-950 shadow-xl shadow-cyan-500/20 transition hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200"
@@ -147,21 +123,16 @@ export function Hero() {
             >
               View the agent runtime
             </a>
-          </motion.div>
+          </div>
 
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.6, delay: 0.34 }}
-            className="mt-8 flex flex-wrap justify-center gap-x-5 gap-y-3 text-sm text-gray-400 lg:justify-start"
-          >
+          <div className="mt-8 flex flex-wrap justify-center gap-x-5 gap-y-3 text-sm text-gray-400 lg:justify-start">
             {heroTrustSignals.map((item) => (
               <span key={item} className="inline-flex items-center gap-2">
                 <CheckIcon className="h-4 w-4 text-cyan-300" />
                 {item}
               </span>
             ))}
-          </motion.div>
+          </div>
         </div>
 
         <ControlPlaneCard />

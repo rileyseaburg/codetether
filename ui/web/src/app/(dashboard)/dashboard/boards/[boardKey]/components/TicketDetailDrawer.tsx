@@ -6,6 +6,7 @@ import type { AssignableAgent, AssignableWorker, AssignableWorkspace, Ticket } f
 import { TicketRuntimePanel } from './TicketRuntimePanel'
 import { ForgejoPanel } from './ForgejoPanel'
 import { ExecutionRunsPanel } from './ExecutionRunsPanel'
+import { CopyableError } from '../../CopyableError'
 
 /** Inspect and discuss a ticket. @example <TicketDetailDrawer ticket={ticket} fetcher={fetcher} onClose={close} /> */
 export function TicketDetailDrawer({ ticket, fetcher, onClose, boardWorkspaceId, agents = [], workers = [], workspaces = [], onTicketChanged }: {
@@ -51,7 +52,7 @@ export function TicketDetailDrawer({ ticket, fetcher, onClose, boardWorkspaceId,
   return <dialog ref={dialog} aria-labelledby={titleId} onCancel={onClose} className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-xl overflow-y-auto bg-white p-6 text-gray-900 shadow-xl backdrop:bg-black/40 dark:bg-gray-900 dark:text-gray-100">
     <header className="flex items-start justify-between gap-4"><h2 id={titleId} className="text-xl font-semibold">{shown.ticket_key}: {shown.title}</h2><button type="button" onClick={onClose} aria-label="Close ticket details">✕</button></header>
     {loading && <p role="status">Loading ticket details…</p>}
-    {error && <p role="alert" className="text-red-600">{error}</p>}
+    {error && <CopyableError message={error} />}
     <div className="my-5 space-y-6">
       <section><h3 className="font-semibold">Description</h3><p className="whitespace-pre-wrap">{shown.description || 'No description.'}</p></section>
       <section><h3 className="font-semibold">Acceptance criteria</h3><ul className="list-inside list-disc">{shown.acceptance_criteria.map((criterion, i) => <li key={i}>{criterion}</li>)}</ul></section>

@@ -25,8 +25,13 @@ const getBaseUrl = () => {
   return 'https://api.codetether.run'
 }
 
-// Configure the client with environment-aware base URL
-client.setConfig({ baseUrl: getBaseUrl() })
+// Configure the client with environment-aware base URL.
+// Omit browser cookies for the local dev proxy so Auth.js session cookies don't trigger HTTP 431.
+const baseUrl = getBaseUrl()
+client.setConfig({
+  baseUrl,
+  ...(baseUrl === '/api/dev-backend' ? { credentials: 'omit' } : {}),
+})
 
 // Module-level auth state — read by the interceptor registered below
 let _authToken: string | undefined

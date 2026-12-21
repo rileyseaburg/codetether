@@ -36,7 +36,7 @@ const items = [
 ].map(([name, href]) => ({ name, href, icon, highlight: true }))
 afterEach(cleanup)
 
-test('only five primary destinations and three utilities are initially visible', () => {
+test('Admin stays visible with the primary links when More tools is closed', () => {
   render(
     React.createElement(DashboardNavigation, {
       items,
@@ -49,6 +49,7 @@ test('only five primary destinations and three utilities are initially visible',
     'Sessions',
     'Workers',
     'Activity',
+    'Admin',
     'Billing',
     'Settings',
     'Setup guide',
@@ -89,7 +90,7 @@ test('More tools is keyboard-operable and preserves every supplied destination',
   expect(screen.queryByRole('link', { name: 'Swarm' })).not.toBeInTheDocument()
 })
 
-test('advanced active routes expand initially and when route selection changes', () => {
+test('advanced routes expand their group and Admin keeps it collapsed', () => {
   const view = render(
     React.createElement(DashboardNavigation, {
       items,
@@ -100,7 +101,6 @@ test('advanced active routes expand initially and when route selection changes',
     'aria-current',
     'page',
   )
-  fireEvent.click(screen.getByRole('button', { name: 'More tools' }))
   view.rerender(
     React.createElement(DashboardNavigation, {
       items,
@@ -109,7 +109,7 @@ test('advanced active routes expand initially and when route selection changes',
   )
   expect(screen.getByRole('button', { name: 'More tools' })).toHaveAttribute(
     'aria-expanded',
-    'true',
+    'false',
   )
   expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute(
     'aria-current',

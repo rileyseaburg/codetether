@@ -1,6 +1,21 @@
 'use client'
 
-import { useState, useEffect, Suspense } from 'react'
+import {
+  useState,
+  useEffect,
+  useRef,
+  Suspense,
+  type ReactNode,
+} from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+} from 'lucide-react'
 import { useSession } from 'next-auth/react'
 import { useSearchParams } from 'next/navigation'
 import { getApiAuth } from '@/lib/auth-token'
@@ -155,6 +170,369 @@ const tierDetails: Record<
     color: 'indigo',
   },
 }
+
+type SortDirection = 'ascending' | 'descending'
+
+type Column<T> = {
+  key: Extract<keyof T, string>
+  label: string
+  cell: (row: T) => ReactNode
+  /** Responsive visibility; must stay in sync with the row grid template. */
+  style?: string
+  align?: 'right' | 'center'
+  /** Order numerically instead of with natural string comparison. */
+  numeric?: boolean
+}
+
+const alignClass = { right: 'text-right', center: 'text-center' } as const
+
+function toNumber(value: unknown) {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+const pageButton =
+  'inline-flex size-8 items-center justify-center rounded-md text-sm hover:bg-gray-100 focus-visible:outline-cyan-600 disabled:pointer-events-none disabled:opacity-35 dark:hover:bg-gray-800'
+
+// Same shape as the task grid: sticky header, sortable columns, responsive grid
+// rows and a pager. These rows are fully loaded, so sorting and paging are local.
+function BillingTable<T extends object>({
+  label,
+  columns,
+  rowLayout,
+  rows,
+  rowKey,
+}: {
+  /** Accessible name shared by the table and its pagination. */
+  label: string
+  columns: readonly Column<T>[]
+  /** One grid template per breakpoint; tracks must match the visible columns. */
+  rowLayout: string
+  rows: T[]
+  rowKey: (row: T) => string | number
+}) {
+  const [sort, setSort] = useState<{
+    key: Column<T>['key']
+    direction: SortDirection
+  }>()
+  const [page, setPage] = useState(1)
+  const [size, setSize] = useState(10)
+  const scroller = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0
+  }, [page, size, sort])
+  const sorted = sort
+    ? [...rows].sort((a, b) => {
+        const { key, direction } = sort
+        const numeric = columns.some(
+          (column) => column.key === key && column.numeric,
+        )
+        const diff = numeric
+          ? toNumber(a[key]) - toNumber(b[key])
+          : String(a[key] ?? '').localeCompare(String(b[key] ?? ''), undefined, {
+              numeric: true,
+            })
+        return direction === 'ascending' ? diff : -diff
+      })
+    : rows
+  const last = Math.max(1, Math.ceil(sorted.length / size))
+  const current = Math.min(page, last)
+  const offset = (current - 1) * size
+  const visible = sorted.slice(offset, offset + size)
+  const end = Math.min(last, Math.max(5, current + 2))
+  const pages = Array.from(
+    { length: Math.min(5, end) },
+    (_, i) => Math.max(1, end - 4) + i,
+  )
+  return (
+    <>
+      <div
+        ref={scroller}
+        className="relative max-h-[max(24rem,65dvh)] overflow-auto scroll-pt-12 lg:max-h-[max(23rem,calc(100dvh-21rem))]"
+      >
+        <table
+          aria-label={label}
+          className="block w-full text-left text-sm text-gray-700 dark:text-gray-200"
+        >
+          <thead className="sticky top-0 z-10 block bg-gray-50 dark:bg-gray-800">
+            <tr className={rowLayout}>
+              {columns.map((column) => {
+                const direction =
+                  sort?.key === column.key ? sort.direction : undefined
+                const Icon =
+                  direction === 'ascending'
+                    ? ArrowUp
+                    : direction
+                      ? ArrowDown
+                      : ArrowUpDown
+                return (
+                  <th
+                    key={column.key}
+                    scope="col"
+                    aria-sort={direction}
+                    className={`border-b border-gray-200 px-3 py-2 first:pl-5 dark:border-gray-700 ${
+                      column.align ? alignClass[column.align] : ''
+                    } ${column.style ?? ''}`}
+                  >
+                    <button
+                      type="button"
+                      title={`Sort by ${column.label}`}
+                      className="inline-flex items-center gap-1.5 py-1 text-xs font-semibold hover:text-cyan-700 dark:hover:text-cyan-300"
+                      onClick={() =>
+                        setSort(
+                          direction === 'descending'
+                            ? undefined
+                            : {
+                                key: column.key,
+                                direction:
+                                  direction === 'ascending'
+                                    ? 'descending'
+                                    : 'ascending',
+                              },
+                        )
+                      }
+                    >
+                      {column.label}
+                      <Icon
+                        aria-hidden
+                        className={`size-3.5 ${
+                          direction
+                            ? 'text-cyan-600 dark:text-cyan-400'
+                            : 'text-gray-400'
+                        }`}
+                      />
+                    </button>
+                  </th>
+                )
+              })}
+            </tr>
+          </thead>
+          <tbody className="block">
+            {visible.map((row) => (
+              <tr
+                key={rowKey(row)}
+                className={`${rowLayout} border-b border-gray-100 hover:bg-gray-50 [&>td]:px-3 [&>td]:py-2 [&>td:first-child]:pl-5 dark:border-gray-800 dark:hover:bg-gray-800/60`}
+              >
+                {columns.map((column) => (
+                  <td
+                    key={column.key}
+                    className={`${
+                      column.align ? alignClass[column.align] : ''
+                    } ${column.style ?? ''}`}
+                  >
+                    {column.cell(row)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <nav
+        aria-label={`${label} pagination`}
+        className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 bg-white px-4 py-3 text-xs text-gray-600 tabular-nums dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+      >
+        <label className="flex items-center gap-2">
+          Rows per page
+          <select
+            aria-label={`${label} rows per page`}
+            value={size}
+            onChange={(event) => {
+              setSize(Number(event.target.value))
+              setPage(1)
+            }}
+            className="rounded-md border border-gray-200 bg-transparent py-1 pr-7 pl-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+          >
+            {[10, 25, 50, 100].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <span aria-live="polite">
+          {offset + 1}–{offset + visible.length} of {sorted.length}
+        </span>
+        <div className="flex max-w-full items-center gap-1">
+          <button
+            type="button"
+            className={pageButton}
+            aria-label="First page"
+            disabled={current === 1}
+            onClick={() => setPage(1)}
+          >
+            <ChevronsLeft className="size-4" />
+          </button>
+          <button
+            type="button"
+            className={pageButton}
+            aria-label="Previous page"
+            disabled={current === 1}
+            onClick={() => setPage(current - 1)}
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+          {pages.map((n) => (
+            <button
+              type="button"
+              key={n}
+              aria-label={`Page ${n}`}
+              aria-current={current === n ? 'page' : undefined}
+              className={`${pageButton} aria-[current=page]:bg-cyan-700 aria-[current=page]:font-semibold aria-[current=page]:text-white`}
+              onClick={() => {
+                if (current !== n) setPage(n)
+              }}
+            >
+              {n}
+            </button>
+          ))}
+          <button
+            type="button"
+            className={pageButton}
+            aria-label="Next page"
+            disabled={current === last}
+            onClick={() => setPage(current + 1)}
+          >
+            <ChevronRight className="size-4" />
+          </button>
+          <button
+            type="button"
+            className={pageButton}
+            aria-label="Last page"
+            disabled={current === last}
+            onClick={() => setPage(last)}
+          >
+            <ChevronsRight className="size-4" />
+          </button>
+        </div>
+      </nav>
+    </>
+  )
+}
+
+type ModelRow = TokenUsageSummary['by_model'][number]
+
+const muted = 'text-gray-600 dark:text-gray-400'
+const strong = 'font-medium text-gray-900 dark:text-white'
+
+const modelColumns: readonly Column<ModelRow>[] = [
+  {
+    key: 'model',
+    label: 'Model',
+    cell: (row) => (
+      <span className="text-gray-900 dark:text-white">
+        <span className="text-xs text-gray-500 dark:text-gray-400">
+          {row.provider}/
+        </span>
+        {row.model}
+      </span>
+    ),
+  },
+  {
+    key: 'request_count',
+    label: 'Requests',
+    numeric: true,
+    align: 'right',
+    cell: (row) => <span className={muted}>{formatNumber(row.request_count)}</span>,
+  },
+  {
+    key: 'input_tokens',
+    label: 'Input',
+    numeric: true,
+    align: 'right',
+    style: 'hidden sm:block',
+    cell: (row) => <span className={muted}>{formatNumber(row.input_tokens)}</span>,
+  },
+  {
+    key: 'output_tokens',
+    label: 'Output',
+    numeric: true,
+    align: 'right',
+    style: 'hidden sm:block',
+    cell: (row) => <span className={muted}>{formatNumber(row.output_tokens)}</span>,
+  },
+  {
+    key: 'cost_dollars',
+    label: 'Cost',
+    numeric: true,
+    align: 'right',
+    cell: (row) => (
+      <span className={strong}>${formatNumber(row.cost_dollars, 4)}</span>
+    ),
+  },
+]
+
+// Mobile shows model, requests and cost; input and output join from sm.
+const modelRowLayout =
+  'grid grid-cols-[minmax(0,1fr)_7rem_7rem] items-center sm:grid-cols-[minmax(0,1fr)_7rem_8rem_8rem_7rem] [&>*]:min-w-0'
+
+const policyColumns: readonly Column<BudgetPolicy>[] = [
+  {
+    key: 'name',
+    label: 'Policy',
+    cell: (policy) => <span className={strong}>{policy.name}</span>,
+  },
+  {
+    key: 'scope',
+    label: 'Scope',
+    style: 'hidden lg:block',
+    cell: (policy) => <span className={muted}>{policy.scope}</span>,
+  },
+  {
+    key: 'soft_limit_cents',
+    label: 'Warn At',
+    numeric: true,
+    align: 'right',
+    style: 'hidden sm:block',
+    cell: (policy) => (
+      <span className={muted}>
+        {finiteNumber(policy.soft_limit_cents) === null
+          ? '—'
+          : `$${formatNumber(Number(policy.soft_limit_cents) / 100, 0)}`}
+      </span>
+    ),
+  },
+  {
+    key: 'hard_limit_cents',
+    label: 'Block At',
+    numeric: true,
+    align: 'right',
+    style: 'hidden sm:block',
+    cell: (policy) => (
+      <span className={muted}>
+        {finiteNumber(policy.hard_limit_cents) === null
+          ? '—'
+          : `$${formatNumber(Number(policy.hard_limit_cents) / 100, 0)}`}
+      </span>
+    ),
+  },
+  {
+    key: 'period',
+    label: 'Period',
+    align: 'center',
+    style: 'hidden lg:block',
+    cell: (policy) => <span className={muted}>{policy.period}</span>,
+  },
+  {
+    key: 'is_active',
+    label: 'Status',
+    numeric: true,
+    align: 'center',
+    cell: (policy) => (
+      <span
+        className={`rounded-full px-2 py-0.5 text-xs ${
+          policy.is_active
+            ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300'
+            : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400'
+        }`}
+      >
+        {policy.is_active ? 'active' : 'paused'}
+      </span>
+    ),
+  },
+]
+
+// Mobile shows policy and status; limits join from sm, scope and period from lg.
+const policyRowLayout =
+  'grid grid-cols-[minmax(0,1fr)_7rem] items-center sm:grid-cols-[minmax(0,1fr)_7rem_7.5rem_7rem] lg:grid-cols-[minmax(0,1fr)_8rem_7rem_7.5rem_6.5rem_7rem] [&>*]:min-w-0'
 
 function BillingContent() {
   const { data: session, status: authStatus } = useSession()
@@ -891,51 +1269,13 @@ function BillingContent() {
               {/* Per-model breakdown */}
               {tokenUsage?.by_model && tokenUsage.by_model.length > 0 && (
                 <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
-                  <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                    <thead className="bg-gray-50 dark:bg-gray-700/50">
-                      <tr>
-                        <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
-                          Model
-                        </th>
-                        <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">
-                          Requests
-                        </th>
-                        <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">
-                          Input
-                        </th>
-                        <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">
-                          Output
-                        </th>
-                        <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">
-                          Cost
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-200 text-sm dark:divide-gray-700">
-                      {tokenUsage.by_model.map((row, i) => (
-                        <tr key={i}>
-                          <td className="px-4 py-2 text-gray-900 dark:text-white">
-                            <span className="text-xs text-gray-500 dark:text-gray-400">
-                              {row.provider}/
-                            </span>
-                            {row.model}
-                          </td>
-                          <td className="px-4 py-2 text-right text-gray-600 dark:text-gray-400">
-                            {formatNumber(row.request_count)}
-                          </td>
-                          <td className="px-4 py-2 text-right text-gray-600 dark:text-gray-400">
-                            {formatNumber(row.input_tokens)}
-                          </td>
-                          <td className="px-4 py-2 text-right text-gray-600 dark:text-gray-400">
-                            {formatNumber(row.output_tokens)}
-                          </td>
-                          <td className="px-4 py-2 text-right font-medium text-gray-900 dark:text-white">
-                            ${formatNumber(row.cost_dollars, 4)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <BillingTable
+                    label="Token usage by model"
+                    columns={modelColumns}
+                    rowLayout={modelRowLayout}
+                    rows={tokenUsage.by_model}
+                    rowKey={(row) => `${row.provider}/${row.model}`}
+                  />
                 </div>
               )}
             </div>
@@ -1364,66 +1704,13 @@ function BillingContent() {
           </div>
           <div className="p-6">
             <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
-              <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                <thead className="bg-gray-50 dark:bg-gray-700/50">
-                  <tr>
-                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
-                      Policy
-                    </th>
-                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
-                      Scope
-                    </th>
-                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">
-                      Warn At
-                    </th>
-                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-400">
-                      Block At
-                    </th>
-                    <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-400">
-                      Period
-                    </th>
-                    <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-400">
-                      Status
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200 text-sm dark:divide-gray-700">
-                  {policies.map((policy) => (
-                    <tr key={policy.id}>
-                      <td className="px-4 py-2 font-medium text-gray-900 dark:text-white">
-                        {policy.name}
-                      </td>
-                      <td className="px-4 py-2 text-gray-600 dark:text-gray-400">
-                        {policy.scope}
-                      </td>
-                      <td className="px-4 py-2 text-right text-gray-600 dark:text-gray-400">
-                        {finiteNumber(policy.soft_limit_cents) === null
-                          ? '—'
-                          : `$${formatNumber(Number(policy.soft_limit_cents) / 100, 0)}`}
-                      </td>
-                      <td className="px-4 py-2 text-right text-gray-600 dark:text-gray-400">
-                        {finiteNumber(policy.hard_limit_cents) === null
-                          ? '—'
-                          : `$${formatNumber(Number(policy.hard_limit_cents) / 100, 0)}`}
-                      </td>
-                      <td className="px-4 py-2 text-center text-gray-600 dark:text-gray-400">
-                        {policy.period}
-                      </td>
-                      <td className="px-4 py-2 text-center">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs ${
-                            policy.is_active
-                              ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300'
-                              : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400'
-                          }`}
-                        >
-                          {policy.is_active ? 'active' : 'paused'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <BillingTable
+                label="Budget policies"
+                columns={policyColumns}
+                rowLayout={policyRowLayout}
+                rows={policies}
+                rowKey={(policy) => policy.id}
+              />
             </div>
           </div>
         </div>

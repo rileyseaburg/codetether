@@ -88,6 +88,16 @@ test('tenant API routing does not move the browser away from its login cookie', 
   }
 })
 
+test('workspace activity sends bearer credentials only in the header', async () => {
+  const view = render(React.createElement(Dashboard))
+  await screen.findByText('1611 of 1611')
+  expect(fetch).toHaveBeenCalledWith('https://api.example.invalid/v1/agent/workspaces/workspace-1600/events', expect.objectContaining({
+    credentials: 'omit', headers: { Authorization: 'Bearer fixture', Accept: 'text/event-stream' },
+  }))
+  view.unmount()
+  expect(fetch.mock.calls.find(([url]) => url.endsWith('/events'))[1].signal.aborted).toBe(true)
+})
+
 test('landing page has a single main workflow and retains advanced capabilities', async () => {
   render(React.createElement(Dashboard))
   await screen.findByText('1611 of 1611')

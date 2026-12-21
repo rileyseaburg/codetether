@@ -3,8 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSession } from 'next-auth/react'
 import { useTenantApi } from '@/hooks/useTenantApi'
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://api.codetether.run'
+import { watchWorkspaceEvents } from '@/lib/workspace-stream'
 
 interface Workspace {
     id: string
@@ -29,12 +28,11 @@ function TerminalIcon(props: React.ComponentPropsWithoutRef<'svg'>) {
 
 export default function OutputPage() {
     const { data: session } = useSession()
-    const { tenantFetch } = useTenantApi()
+    const { apiUrl, tenantId, tenantFetch } = useTenantApi()
     const [workspaces, setWorkspaces] = useState<Workspace[]>([])
     const [selectedWorkspace, setSelectedWorkspace] = useState('')
     const [output, setOutput] = useState<OutputLine[]>([])
     const [connected, setConnected] = useState(false)
-    const eventSourceRef = useRef<EventSource | null>(null)
     const outputEndRef = useRef<HTMLDivElement>(null)
 
     const loadWorkspaces = useCallback(async (): Promise<Workspace[]> => {
@@ -140,64 +138,31 @@ export default function OutputPage() {
         }
     }, [addOutput])
 
-    const connectToWorkspace = useCallback((workspaceId: string) => {
-        // Close existing connection
-        if (eventSourceRef.current) {
-            eventSourceRef.current.close()
-        }
-
-        // Handle relative API URLs by resolving against window.location
-        const baseApiUrl = API_URL.startsWith('/') ? `${window.location.origin}${API_URL}` : API_URL
-        const sseUrl = new URL(`${baseApiUrl}/v1/agent/workspaces/${workspaceId}/events`)
-        if (session?.accessToken) {
-            sseUrl.searchParams.set('access_token', session.accessToken)
-        }
-        const eventSource = new EventSource(sseUrl.toString())
-        eventSourceRef.current = eventSource
-
-        eventSource.onopen = () => {
-            setConnected(true)
-            addOutput('status', 'Connected')
-        }
-
-        eventSource.onerror = () => {
-            setConnected(false)
-            addOutput('error', 'Event stream disconnected')
-        }
-
-        eventSource.addEventListener('connected', () => {
-            addOutput('status', 'Connected to agent stream')
-        })
-
-        eventSource.addEventListener('message', (e) => {
-            try {
-                const data = JSON.parse(e.data)
-                processEvent(data)
-            } catch {
-                if (e.data && e.data.trim()) {
-                    addOutput('text', e.data)
-                }
-            }
-        })
-
-        eventSource.addEventListener('status', (e) => {
-            const data = JSON.parse(e.data)
-            addOutput('status', data.message || data.status)
-        })
-
-        return () => eventSource.close()
-    }, [addOutput, processEvent, session])
-
     useEffect(() => {
-        if (selectedWorkspace) {
-            connectToWorkspace(selectedWorkspace)
-        }
-        return () => {
-            if (eventSourceRef.current) {
-                eventSourceRef.current.close()
-            }
-        }
-    }, [selectedWorkspace, connectToWorkspace])
+        if (!selectedWorkspace) return
+        const controller = new AbortController()
+        void watchWorkspaceEvents({
+            apiUrl, workspaceId: selectedWorkspace, tenantId,
+            accessToken: session?.accessToken, signal: controller.signal,
+            onConnection: live => {
+                setConnected(live)
+                if (live) addOutput('status', 'Connected')
+                else addOutput('error', 'Event stream disconnected')
+            },
+            onEvent: (event, text) => {
+                if (event === 'connected') return addOutput('status', 'Connected to agent stream')
+                if (event !== 'message' && event !== 'status') return
+                try {
+                    const data = JSON.parse(text)
+                    if (event === 'status') addOutput('status', data.message || data.status)
+                    else processEvent(data)
+                } catch {
+                    if (text.trim()) addOutput('text', text)
+                }
+            },
+        })
+        return () => controller.abort()
+    }, [selectedWorkspace, apiUrl, tenantId, session?.accessToken, addOutput, processEvent])
 
     const selectWorkspace = (workspaceId: string) => {
         // Reset the view in the event handler; the effect only (re)connects.
@@ -208,9 +173,6 @@ export default function OutputPage() {
                 ? [{ type: 'status', content: 'Connecting to event stream...', timestamp: new Date() }]
                 : []
         )
-        if (!workspaceId && eventSourceRef.current) {
-            eventSourceRef.current.close()
-        }
     }
 
     const getOutputClasses = (type: OutputLine['type']) => {

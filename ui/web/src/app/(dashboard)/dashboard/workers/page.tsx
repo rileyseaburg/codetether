@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { useSession } from 'next-auth/react'
 import { useTenantApi } from '@/hooks/useTenantApi'
+import { useVisibilityInterval } from '@/hooks/useVisibilityInterval'
 import { ModelSelector } from '@/components/ModelSelector'
 import { watchTaskOutput } from '@/lib/task-output-stream'
 
@@ -740,9 +741,9 @@ export default function WorkersPage() {
 
   useEffect(() => {
     fetchData()
-    const interval = setInterval(fetchData, 10000)
-    return () => clearInterval(interval)
   }, [fetchData])
+
+  useVisibilityInterval(fetchData, 10000)
 
   useEffect(() => {
     return () => closeActiveStream()

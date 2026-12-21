@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { dispatchTicket, patchTicket, type TenantFetcher } from '@/lib/boards/client'
 import type { AssignableAgent, AssignableWorker, AssignableWorkspace, DispatchTicketResponse, Ticket } from '@/lib/boards/types'
+import { CopyableError } from '../../CopyableError'
 
 /** Assign and dispatch a ticket to live runtime resources. @example <TicketRuntimePanel ticket={ticket} fetcher={fetcher} onUpdated={reload} /> */
 export function TicketRuntimePanel({ ticket, fetcher, agents, workers, workspaces, boardWorkspaceId, onUpdated }: {
@@ -24,6 +25,6 @@ export function TicketRuntimePanel({ ticket, fetcher, agents, workers, workspace
     <label className="block">Workspace<select className="block w-full rounded border bg-transparent p-2" value={workspace} onChange={e => setWorkspace(e.target.value)}><option value="">Select workspace</option>{boardWorkspaceId && !workspaces.some(w => w.id === boardWorkspaceId) && <option value={boardWorkspaceId}>{boardWorkspaceId} (board)</option>}{workspaces.map(w => <option key={w.id} value={w.id}>{w.name} ({w.path})</option>)}</select></label>
     <label className="block">Model<input className="block w-full rounded border bg-transparent p-2" value={model} onChange={e => setModel(e.target.value)} /></label>
     <div className="flex gap-2"><button type="button" disabled={busy} onClick={() => void run(false)} className="rounded border px-3 py-2 disabled:opacity-50">Save assignment</button><button type="button" disabled={busy || !workspace} onClick={() => void run(true)} className="rounded bg-cyan-700 px-3 py-2 text-white disabled:opacity-50">Dispatch to Runtime</button></div>
-    {!workspaces.length && <p className="text-sm">No tenant workspaces are registered; dispatch requires a workspace.</p>}{error && <p role="alert">{error}</p>}{result && <p role="status">Dispatched task {result.task_id} to {result.agent_name}; notified {result.notified_workers} worker(s).</p>}
+    {!workspaces.length && <p className="text-sm">No tenant workspaces are registered; dispatch requires a workspace.</p>}{error && <CopyableError message={error} />}{result && <p role="status">Dispatched task {result.task_id} to {result.agent_name}; notified {result.notified_workers} worker(s).</p>}
   </section>
 }

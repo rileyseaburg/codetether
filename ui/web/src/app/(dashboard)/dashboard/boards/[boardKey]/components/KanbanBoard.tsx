@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react'
 import type { Board, Ticket } from '@/lib/boards/types'
 import { KanbanColumn } from './KanbanColumn'
+import { CopyableError } from '../../CopyableError'
 
 export type KanbanBoardProps = {
   board: Board
@@ -33,13 +34,10 @@ export function KanbanBoard(props: KanbanBoardProps) {
     } finally { pending.current.delete(ticketKey) }
   }
   return <div className="space-y-3 text-gray-900 dark:text-gray-100">
-    {visibleError && <div role="alert" className="flex items-center justify-between gap-3 rounded bg-red-100 p-3 text-red-800">
-      <span>{visibleError}</span>
-      <button type="button" aria-label="Dismiss board error" onClick={() => {
-        setDismissed(error ?? null)
-        setTransitionError(null)
-      }} className="rounded px-2 py-1 hover:bg-red-200">Dismiss</button>
-    </div>}
+    {visibleError && <CopyableError message={visibleError} onDismiss={() => {
+      setDismissed(error ?? null)
+      setTransitionError(null)
+    }} />}
     <div className="flex gap-4 overflow-x-auto pb-4">
       {columns.map((column) => <KanbanColumn key={column.id} column={column}
         tickets={tickets.filter((ticket) => ticket.column_id === column.id)}

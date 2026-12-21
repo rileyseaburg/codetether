@@ -16,6 +16,7 @@ const {
 } = require('@testing-library/react')
 const userEvent = require('@testing-library/user-event').default
 jest.mock('next-auth/react', () => ({ useSession: jest.fn() }))
+jest.mock('@/lib/workspace-stream', () => ({ watchWorkspaceEvents: jest.fn() }))
 jest.mock('@/app/(dashboard)/dashboard/sessions/hooks/useWorkspaces', () => ({
   useWorkspaces: () => ({ workspaces: [{ id: 'work', name: 'Workspace' }] }),
 }))
@@ -87,11 +88,14 @@ function fillForm() {
 
 test('task grid pages the authorized queue, uses lookahead and resets filters and size', async () => {
   const rows = Array.from({ length: 27 }, (_, i) => ({
-    ...task, id: String(i), title: `Build #${i}`,
+    ...task,
+    id: String(i),
+    title: `Build #${i}`,
     status: i === 26 ? 'failed' : 'completed',
   }))
   api.listAllTasksV1AgentTasksGet.mockImplementation(async ({ query }) => ({
-    data: rows.filter(row => !query.status || row.status === query.status)
+    data: rows
+      .filter((row) => !query.status || row.status === query.status)
       .slice(query.offset, query.offset + query.limit),
   }))
   render(React.createElement(Tasks))
@@ -104,7 +108,9 @@ test('task grid pages the authorized queue, uses lookahead and resets filters an
   expect(api.listAllTasksV1AgentTasksGet).toHaveBeenLastCalledWith(
     expect.objectContaining({ query: { offset: 10, limit: 11 } }),
   )
-  fireEvent.change(screen.getByLabelText('Rows per page'), { target: { value: '25' } })
+  fireEvent.change(screen.getByLabelText('Rows per page'), {
+    target: { value: '25' },
+  })
   await screen.findByText('Build #0')
   fireEvent.click(screen.getByRole('button', { name: 'Page 2' }))
   await screen.findByText('Build #26')
@@ -113,16 +119,103 @@ test('task grid pages the authorized queue, uses lookahead and resets filters an
   fireEvent.click(screen.getByRole('button', { name: 'Failed' }))
   await screen.findByText('1–1 of 1')
   expect(api.listAllTasksV1AgentTasksGet).toHaveBeenLastCalledWith(
-    expect.objectContaining({ query: { offset: 0, limit: 26, status: 'failed' } }),
+    expect.objectContaining({
+      query: { offset: 0, limit: 26, status: 'failed' },
+    }),
   )
 })
 
+test.each(require('../../task-activity.json'))('Project Bus contract $event $label', ({ event, data, label }) => {
+  const { milestone } = require('@/app/(dashboard)/dashboard/tasks/ProjectBus')
+  expect(milestone(event, JSON.stringify(data), 'one', 'work') ?? null).toBe(label)
+})
+
+test('task details consume fragmented workspace SSE and release the reader on close', async () => {
+  const { watchWorkspaceEvents } = require('@/lib/workspace-stream')
+  watchWorkspaceEvents.mockImplementationOnce(jest.requireActual('@/lib/workspace-stream').watchWorkspaceEvents)
+  const { ReadableStream } = require('node:stream/web')
+  const previous = global.TextDecoder
+  global.TextDecoder = require('node:util').TextDecoder
+  const cancel = jest.fn()
+  const body = new ReadableStream({
+    start(controller) {
+      for (const { event, data } of require('../../task-activity.json')) {
+        controller.enqueue(Buffer.from('event: ' + event + '\r'))
+        controller.enqueue(Buffer.from('\ndata: ' + JSON.stringify(data) + '\r\n\r\n'))
+      }
+    },
+    cancel,
+  })
+  global.fetch.mockResolvedValueOnce({ ok: true, headers: { get: () => 'text/event-stream' }, body })
+  api.listAllTasksV1AgentTasksGet.mockResolvedValue({
+    data: [{ ...task, id: 'one', workspace_id: 'work', status: 'running' }],
+  })
+  try {
+    render(React.createElement(Tasks))
+    const toggle = await screen.findByRole('button', { name: /Example task/ })
+    fireEvent.click(toggle)
+    const bus = within(screen.getByRole('region', { name: 'Project Bus' }))
+    await bus.findByText('Status changed')
+    expect(bus.getAllByRole('listitem').map(item => item.textContent))
+      .toEqual(['Status changed', 'Error reported', 'Tool failed · read'])
+    expect(toggle).toHaveTextContent('Follow progress')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1))
+  } finally {
+    global.TextDecoder = previous
+  }
+})
+
+test('Project Bus follows only the expanded task and never treats activity as a result', async () => {
+  const { watchWorkspaceEvents } = require('@/lib/workspace-stream')
+  api.listAllTasksV1AgentTasksGet.mockResolvedValue({
+    data: [{ ...task, workspace_id: 'work', status: 'running' }],
+  })
+  render(React.createElement(Tasks))
+  const toggle = await screen.findByRole('button', { name: /Example task/ })
+  expect(toggle).toHaveTextContent('Follow progress')
+  fireEvent.click(toggle)
+  expect(watchWorkspaceEvents).toHaveBeenCalledTimes(1)
+  const bus = watchWorkspaceEvents.mock.calls[0][0]
+  expect(bus.workspaceId).toBe('work')
+  expect(bus.accessToken).toBe('sso-fixture')
+  act(() => {
+    bus.onConnection(true)
+    bus.onEvent('tool', '{')
+    bus.onEvent('tool', '{"task_id":"other","tool":"foreign"}')
+    bus.onEvent('tool', '{"task_id":"task-1","workspace_id":"other","tool":"foreign"}')
+    bus.onEvent('tool', '{"tool":"foreign"}')
+    bus.onEvent('status', '{"task_id":"task-1","type":"step_start"}')
+    bus.onEvent('tool', '{"task_id":"task-1","tool":"search"}')
+    bus.onEvent('tool', '{"task_id":"task-1","tool":"search"}')
+    bus.onEvent('message', '{"task_id":"task-1","content":"private output"}')
+  })
+  const panel = within(screen.getByRole('region', { name: 'Project Bus' }))
+  expect(panel.getAllByRole('listitem').map(item => item.textContent))
+    .toEqual(['Output received', 'Tool · search', 'Step started'])
+  expect(panel.queryByText(/foreign|private output/)).toBeNull()
+  act(() => bus.onConnection(false))
+  expect(panel.getByText('Offline')).toBeVisible()
+  fireEvent.click(toggle)
+  expect(bus.signal.aborted).toBe(true)
+})
+
 test('expanding a task shows its own execution and matched worker, then collapses', async () => {
-  api.listAllTasksV1AgentTasksGet.mockResolvedValue({ data: { tasks: [{
-    ...task, worker_id: 'worker-1', target_agent_name: 'builder',
-    model_ref: 'requested-model', model_used: 'executed-model',
-    session_id: 'session-1', result: 'Finished build',
-  }] } })
+  api.listAllTasksV1AgentTasksGet.mockResolvedValue({
+    data: {
+      tasks: [
+        {
+          ...task,
+          worker_id: 'worker-1',
+          target_agent_name: 'builder',
+          model_ref: 'requested-model',
+          model_used: 'executed-model',
+          session_id: 'session-1',
+          result: 'Finished build',
+        },
+      ],
+    },
+  })
   api.getWorkerV1AgentWorkersWorkerIdGet.mockResolvedValue({
     data: { worker_id: 'worker-1', name: 'Build host', worker_runtime: 'rust' },
   })
@@ -137,12 +230,84 @@ test('expanding a task shows its own execution and matched worker, then collapse
   expect(api.getWorkerV1AgentWorkersWorkerIdGet).toHaveBeenCalledWith(
     expect.objectContaining({ path: { worker_id: 'worker-1' } }),
   )
-  for (const value of ['builder', 'worker-1', 'requested-model', 'executed-model', 'session-1', 'Finished build']) {
+  for (const value of [
+    'builder',
+    'worker-1',
+    'requested-model',
+    'executed-model',
+    'session-1',
+    'Finished build',
+  ]) {
     expect(within(details).getByText(value)).toBeVisible()
   }
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(details).not.toBeInTheDocument()
+})
+
+test('an unpaged response supports last page, sorting, and first page navigation', async () => {
+  const rows = Array.from({ length: 62 }, (_, i) => ({
+    ...task,
+    id: String(i),
+    title: `Build #${62 - i}`,
+  }))
+  api.listAllTasksV1AgentTasksGet.mockResolvedValue({ data: rows })
+  render(React.createElement(Tasks))
+  await screen.findByText('1–10 of 62')
+  fireEvent.click(screen.getByRole('button', { name: 'Last page' }))
+  await screen.findByText('61–62 of 62')
+  expect(screen.getByRole('button', { name: 'Page 7' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  const header = screen.getByRole('columnheader', { name: 'Task' })
+  fireEvent.click(within(header).getByRole('button'))
+  expect(header).toHaveAttribute('aria-sort', 'ascending')
+  expect(screen.getAllByRole('row')[1]).toHaveTextContent('Build #1')
+  fireEvent.click(screen.getByRole('button', { name: 'First page' }))
+  await screen.findByText('1–10 of 62')
+})
+
+test('a failed page request keeps the previous range and retry loads the requested page', async () => {
+  const rows = Array.from({ length: 11 }, (_, i) => ({
+    ...task,
+    id: String(i),
+  }))
+  api.listAllTasksV1AgentTasksGet
+    .mockResolvedValueOnce({ data: rows })
+    .mockResolvedValueOnce({ error: { detail: 'Queue offline' } })
+    .mockResolvedValueOnce({ data: rows.slice(10) })
+  render(React.createElement(Tasks))
+  fireEvent.click(await screen.findByRole('button', { name: 'Next page' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Queue offline')
+  expect(screen.getByRole('button', { name: 'Page 1' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Retry loading tasks' }))
+  await screen.findByText('11–11 of 11')
+})
+
+test('a mismatched worker response does not replace execution data or hide results', async () => {
+  api.listAllTasksV1AgentTasksGet.mockResolvedValue({
+    data: [
+      {
+        ...task,
+        worker_id: 'worker-1',
+        metadata: { model_used: 'recorded-model' },
+        result: 'Task output',
+      },
+    ],
+  })
+  api.getWorkerV1AgentWorkersWorkerIdGet.mockResolvedValue({
+    data: { worker_id: 'worker-2', name: 'Unrelated worker' },
+  })
+  render(React.createElement(Tasks))
+  fireEvent.click(await screen.findByRole('button', { name: /Example task/ }))
+  expect(await screen.findByText('Worker details unavailable.')).toBeVisible()
+  expect(screen.queryByText('Unrelated worker')).toBeNull()
+  expect(screen.getByText('recorded-model')).toBeVisible()
+  expect(screen.getByText('Task output')).toBeVisible()
 })
 
 test('initial pending data is loading, not an empty queue', async () => {
@@ -242,7 +407,9 @@ test('filters have names, pressed state, and a clear-filter recovery', async () 
   ).toHaveAttribute('aria-pressed', 'true')
   expect(await screen.findByText('No tasks match these filters.')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-  expect(await screen.findByRole('button', { name: /Example task/ })).toBeVisible()
+  expect(
+    await screen.findByRole('button', { name: /Example task/ }),
+  ).toBeVisible()
 })
 
 test.each(['{Enter}', ' '])(
@@ -347,6 +514,7 @@ test('successful dispatch uses password credentials and announces its ID despite
   )
   expect(fetch).toHaveBeenCalledTimes(1)
   const [, options] = fetch.mock.calls[0]
+  expect(options.credentials).toBe('omit')
   expect(options.headers.Authorization).toBe('Bearer password-fixture')
   expect(JSON.parse(options.body)).toMatchObject({
     title: 'New task',
@@ -490,9 +658,13 @@ test.each(['workspace_id', 'codebase_id'])(
         target: { value: 'work' },
       },
     )
-    expect(await screen.findByRole('button', { name: /Example task/ })).toBeVisible()
+    expect(
+      await screen.findByRole('button', { name: /Example task/ }),
+    ).toBeVisible()
     expect(api.listAllTasksV1AgentTasksGet).toHaveBeenLastCalledWith(
-      expect.objectContaining({ query: expect.objectContaining({ workspace_id: 'work', offset: 0 }) }),
+      expect.objectContaining({
+        query: expect.objectContaining({ workspace_id: 'work', offset: 0 }),
+      }),
     )
     expect(
       screen.queryByText('No tasks match these filters.'),

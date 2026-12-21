@@ -42,6 +42,54 @@ server-side. Browser API calls use `/api/dev-backend` on the UI's HTTPS origin,
 which Next.js proxies to the selected local API port. This avoids cross-origin
 preflights, mixed content, and browser requests to another device's localhost.
 
+The dashboard checks local API reachability through `/api/dev-backend/health/live`.
+This check can pass while individual services are unavailable. Workspace events
+use a bearer header and omit cookies so session credentials stay out of URLs.
+
+Local user and role management also requires the API's
+[Keycloak admin gateway](../../rust-api/README.md#keycloak-role-catalog).
+Configure `CODETETHER_KEYCLOAK_ADMIN_GATEWAY_ADDR` (a loopback socket address),
+`CODETETHER_KEYCLOAK_ADMIN_GATEWAY_TOKEN` (from the secret manager), and
+`KEYCLOAK_REALM` for the native API. Keep the gateway token server-side.
+Restart the development API after changing its environment. When the gateway
+is absent, the admin page explains the missing configuration and offers a retry.
+
+#### Running `next dev` manually (without `scripts/dev-web.cjs`)
+
+When you run `next dev` directly (for example, inside `ui/web/` after a
+directory move), you must pass the same origin and proxy variables that
+`scripts/dev-web.cjs` injects:
+
+- `CODETETHER_DEV_ORIGIN`, `NEXTAUTH_URL`, `AUTH_URL`: exact HTTPS origin you
+  open in the browser (e.g. `https://192.168.50.101:3004`). Without
+  `CODETETHER_DEV_ORIGIN`, `/api/auth/*` rejects non-loopback LAN hosts with
+  `400 Unrecognized authentication host` (see [request-origin.ts](src/lib/request-origin.ts)).
+- `NEXT_PUBLIC_API_URL=/api/dev-backend`: keeps browser fetches same-origin.
+  Without it, client code falls back to the external/production backend URL and
+  triggers CORS preflight failures (`net::ERR_FAILED`).
+- `API_URL`, `A2A_API_BACKEND`, `COGNITION_API_BACKEND`,
+  `CODETETHER_DEV_API_URL`: local backend origin (e.g. `http://127.0.0.1:<port>`).
+  Without these, Next.js server-side proxy routes (`/api/v1/*`, `/api/dev-backend/*`)
+  return `500 Internal Server Error`.
+
+Example from `ui/web/`:
+
+```bash
+CODETETHER_DEV_ORIGIN=https://192.168.50.101:3004 \
+NEXTAUTH_URL=https://192.168.50.101:3004 \
+AUTH_URL=https://192.168.50.101:3004 \
+NEXT_PUBLIC_API_URL=/api/dev-backend \
+API_URL=http://127.0.0.1:<api-port> \
+A2A_API_BACKEND=http://127.0.0.1:<api-port> \
+COGNITION_API_BACKEND=http://127.0.0.1:<api-port> \
+CODETETHER_DEV_API_URL=http://127.0.0.1:<api-port> \
+npx next dev --webpack -p 3004 \
+  --experimental-https \
+  --experimental-https-key ./certs/localhost-key.pem \
+  --experimental-https-cert ./certs/localhost.pem \
+  --hostname 0.0.0.0
+```
+
 The API automatically initializes its schema and applies pending numbered SQL migrations before starting background services. Applied migrations are recorded in PostgreSQL and skipped on later starts. Concurrent API starts serialize this step with a database lock; a failed migration prevents startup. To run the same migration check separately, use `make dev-migrate` from the repository root.
 
 To run only the UI against the backend configured in `web/.env.local`, use `make dev-web`. This does not start the API or require a local database. If port 3001 is occupied, choose another explicitly: `make dev-web WEB_PORT=3002`.

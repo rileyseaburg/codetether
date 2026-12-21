@@ -21,7 +21,12 @@ export interface Task {
   viaKnative: boolean
 }
 
-export const initialQuery = { page: 1, size: 10, status: 'all', workspace: 'all' }
+export const initialQuery = {
+  page: 1,
+  size: 10,
+  status: 'all',
+  workspace: 'all',
+}
 export type TaskQuery = typeof initialQuery
 
 export function taskParams({ page, size, status, workspace }: TaskQuery) {
@@ -39,8 +44,10 @@ function text(value: unknown) {
 }
 
 function readTask(row: Record<string, unknown>): Task {
-  const metadata = row.metadata && typeof row.metadata === 'object'
-    ? row.metadata as Record<string, unknown> : {}
+  const metadata =
+    row.metadata && typeof row.metadata === 'object'
+      ? (row.metadata as Record<string, unknown>)
+      : {}
   const field = (key: string) => text(row[key]) ?? text(metadata[key])
   return {
     id: String(row.id),
@@ -67,21 +74,29 @@ function readTask(row: Record<string, unknown>): Task {
 export function readPage(data: unknown, query: TaskQuery, firstId?: string) {
   const { offset, limit } = taskParams(query)
   const rows = readTaskQueue(data)
-  const suppliedTotal = data && typeof data === 'object' && 'total' in data
-    ? data.total : undefined
+  const suppliedTotal =
+    data && typeof data === 'object' && 'total' in data ? data.total : undefined
   // Older servers can ignore offset/limit and return the whole queue.
-  const unpaged = rows.length > limit ||
+  const unpaged =
+    rows.length > limit ||
     (offset > 0 && firstId !== undefined && rows[0]?.id === firstId)
-  const matching = rows.map(readTask).filter(task =>
-    (query.status === 'all' || query.status === task.status) &&
-    (query.workspace === 'all' || query.workspace === task.workspace_id),
-  )
+  const matching = rows
+    .map(readTask)
+    .filter(
+      (task) =>
+        (query.status === 'all' || query.status === task.status) &&
+        (query.workspace === 'all' || query.workspace === task.workspace_id),
+    )
   const start = unpaged ? offset : 0
   const tasks = matching.slice(start, start + query.size)
   let total: number | undefined
   if (unpaged) total = matching.length
-  else if (typeof suppliedTotal === 'number' && Number.isSafeInteger(suppliedTotal)
-    && suppliedTotal >= offset + matching.length) total = suppliedTotal
+  else if (
+    typeof suppliedTotal === 'number' &&
+    Number.isSafeInteger(suppliedTotal) &&
+    suppliedTotal >= offset + matching.length
+  )
+    total = suppliedTotal
   else if (matching.length < limit) total = offset + matching.length
   return { tasks, total }
 }

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useTenantApi } from '@/hooks/useTenantApi'
+import { useVisibilityInterval } from '@/hooks/useVisibilityInterval'
 
 interface Worker {
     worker_id: string
@@ -67,9 +68,9 @@ export default function SwarmPage() {
         if (!isAuthenticated) return
         setLoading(true)
         fetchData().finally(() => setLoading(false))
-        const interval = setInterval(fetchData, 10000)
-        return () => clearInterval(interval)
     }, [isAuthenticated, fetchData])
+
+    useVisibilityInterval(fetchData, isAuthenticated ? 10000 : null)
 
     const onlineWorkers = workers.filter(w => (new Date().getTime() - new Date(w.last_seen).getTime()) < 120000)
     const swarmCapableWorkers = workers.filter(w => (w.capabilities || []).some(c => c.toLowerCase().includes('swarm')))

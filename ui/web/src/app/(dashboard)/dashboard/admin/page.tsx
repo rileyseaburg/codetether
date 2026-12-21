@@ -1,9 +1,20 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSession, signOut } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { TenantSessionControl } from './TenantSessionControl'
+import { OperationalStatus } from './OperationalStatus'
+import {
+    ArrowDown,
+    ArrowUp,
+    ArrowUpDown,
+    ChevronLeft,
+    ChevronRight,
+    ChevronsLeft,
+    ChevronsRight,
+} from 'lucide-react'
 import {
     getAdminDashboardV1AdminDashboardGet,
     getSystemAlertsV1AdminAlertsGet,
@@ -145,6 +156,587 @@ function AlertIcon(props: React.ComponentPropsWithoutRef<'svg'>) {
     )
 }
 
+// The Users, Tenants, and Instances tables reuse the TaskGrid layout: a block
+// table whose sticky header and rows share one responsive grid template,
+// header buttons that sort, a status pill, and a pager. Only presentation
+// changes here; the data and actions still come from the admin endpoints.
+
+type SortDirection = 'ascending' | 'descending'
+type SortKind = 'text' | 'number' | 'date'
+type CellValue = string | number | null | undefined
+
+type Column<Row, Key extends string> = {
+    key: Key
+    label: string
+    // Visibility classes shared by the header and body cell, e.g. 'hidden sm:block'.
+    // The matching grid track is left out of the layout at those breakpoints.
+    hidden?: string
+    className?: string
+    // Columns without a sort kind render a plain header.
+    sort?: SortKind
+    value?: (row: Row) => CellValue
+}
+
+type SortState<Key extends string> = { key: Key; direction: SortDirection }
+
+const tableCard =
+    'min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900'
+const pageButton =
+    'inline-flex size-8 items-center justify-center rounded-md text-sm hover:bg-gray-100 focus-visible:outline-cyan-600 disabled:pointer-events-none disabled:opacity-35 dark:hover:bg-gray-800'
+
+function dateLabel(value: string | null | undefined) {
+    if (!value) return '-'
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString()
+}
+
+function compareValues(a: CellValue, b: CellValue, sort: SortKind) {
+    if (sort === 'number') {
+        return (typeof a === 'number' ? a : -1) - (typeof b === 'number' ? b : -1)
+    }
+    if (sort === 'date') {
+        const time = (value: CellValue) => {
+            const parsed = typeof value === 'string' ? Date.parse(value) : NaN
+            return Number.isNaN(parsed) ? 0 : parsed
+        }
+        return time(a) - time(b)
+    }
+    return String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true })
+}
+
+function useGrid<Key extends string>() {
+    const [sort, setSort] = useState<SortState<Key>>()
+    const [page, setPage] = useState(1)
+    const [size, setSize] = useState(10)
+    return {
+        sort,
+        page,
+        size,
+        // Same cycle as TaskGrid: ascending, descending, then unsorted.
+        toggleSort(key: Key) {
+            setSort((current) =>
+                current?.key !== key
+                    ? { key, direction: 'ascending' }
+                    : current.direction === 'ascending'
+                        ? { key, direction: 'descending' }
+                        : undefined,
+            )
+        },
+        showPage: setPage,
+        showSize(next: number) {
+            setSize(next)
+            setPage(1)
+        },
+    }
+}
+
+// Admin lists arrive whole, so sorting orders the full result before paging.
+function sliceRows<Row, Key extends string>(
+    rows: Row[],
+    columns: readonly Column<Row, Key>[],
+    { sort, page, size }: { sort?: SortState<Key>; page: number; size: number },
+) {
+    const sorted = [...rows]
+    if (sort) {
+        const column = columns.find(({ key }) => key === sort.key)
+        const value = column?.value
+        if (column && value) {
+            const kind = column.sort ?? 'text'
+            sorted.sort((a, b) => {
+                const diff = compareValues(value(a), value(b), kind)
+                return sort.direction === 'ascending' ? diff : -diff
+            })
+        }
+    }
+    const total = sorted.length
+    const last = Math.max(1, Math.ceil(total / size))
+    const current = Math.min(Math.max(1, page), last)
+    return {
+        rows: sorted.slice((current - 1) * size, current * size),
+        total,
+        page: current,
+    }
+}
+
+function Pill({ tone, children }: { tone: string; children: ReactNode }) {
+    return (
+        <span
+            className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium capitalize ${tone}`}
+        >
+            <span className="size-1.5 shrink-0 rounded-full bg-current" />
+            <span className="truncate">{children}</span>
+        </span>
+    )
+}
+
+const grayPill = 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
+const planTone = (plan: string) =>
+    plan === 'enterprise'
+        ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300'
+        : plan === 'pro'
+            ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300'
+            : grayPill
+const statusTone = (status: string) =>
+    status === 'running'
+        ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300'
+        : status === 'suspended'
+            ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-300'
+            : grayPill
+
+function AdminGrid<Row, Key extends string>({
+    label,
+    columns,
+    layout,
+    rows,
+    rowKey,
+    sort,
+    onSort,
+    page,
+    empty,
+    children,
+}: {
+    label: string
+    columns: readonly Column<Row, Key>[]
+    layout: string
+    rows: Row[]
+    rowKey: (row: Row) => string
+    sort?: SortState<Key>
+    onSort: (key: Key) => void
+    page: number
+    empty: string
+    children: (row: Row, key: Key) => ReactNode
+}) {
+    const scroller = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (scroller.current) scroller.current.scrollTop = 0
+    }, [page, sort])
+    return (
+        <div
+            ref={scroller}
+            className="relative max-h-[max(24rem,65dvh)] overflow-auto scroll-pt-12 lg:max-h-[max(23rem,calc(100dvh-21rem))]"
+        >
+            <table
+                aria-label={label}
+                className="block w-full text-left text-sm text-gray-700 dark:text-gray-200"
+            >
+                <thead className="sticky top-0 z-10 block bg-gray-50 dark:bg-gray-800">
+                    <tr className={layout}>
+                        {columns.map(({ key, label: text, hidden, sort: kind }) => {
+                            const direction = sort?.key === key ? sort.direction : undefined
+                            const Icon =
+                                direction === 'ascending'
+                                    ? ArrowUp
+                                    : direction
+                                        ? ArrowDown
+                                        : ArrowUpDown
+                            return (
+                                <th
+                                    key={key}
+                                    scope="col"
+                                    aria-sort={direction}
+                                    className={`border-b border-gray-200 px-3 py-2 first:pl-5 dark:border-gray-700 ${hidden ?? ''}`}
+                                >
+                                    {kind ? (
+                                        <button
+                                            type="button"
+                                            title={`Sort by ${text}`}
+                                            className="inline-flex items-center gap-1.5 py-1 text-xs font-semibold hover:text-cyan-700 dark:hover:text-cyan-300"
+                                            onClick={() => onSort(key)}
+                                        >
+                                            {text}
+                                            <Icon
+                                                aria-hidden
+                                                className={`size-3.5 ${direction ? 'text-cyan-600' : 'text-gray-400'}`}
+                                            />
+                                        </button>
+                                    ) : (
+                                        <span className="inline-flex py-1 text-xs font-semibold">{text}</span>
+                                    )}
+                                </th>
+                            )
+                        })}
+                    </tr>
+                </thead>
+                <tbody className="block">
+                    {rows.map((row) => (
+                        <tr
+                            key={rowKey(row)}
+                            className={`${layout} border-b border-gray-100 hover:bg-gray-50 [&>td]:px-3 [&>td]:py-2.5 [&>td:first-child]:pl-5 dark:border-gray-800 dark:hover:bg-gray-800/60`}
+                        >
+                            {columns.map(({ key, hidden, className }) => (
+                                <td key={key} className={`${hidden ?? ''} ${className ?? ''}`}>
+                                    {children(row, key)}
+                                </td>
+                            ))}
+                        </tr>
+                    ))}
+                    {rows.length === 0 && (
+                        <tr className="block">
+                            <td
+                                colSpan={columns.length}
+                                className="block px-5 py-8 text-center text-gray-500 dark:text-gray-400"
+                            >
+                                {empty}
+                            </td>
+                        </tr>
+                    )}
+                </tbody>
+            </table>
+        </div>
+    )
+}
+
+function AdminPager({
+    label,
+    page,
+    size,
+    count,
+    total,
+    onPage,
+    onSize,
+}: {
+    label: string
+    page: number
+    size: number
+    count: number
+    total: number
+    onPage: (page: number) => void
+    onSize: (size: number) => void
+}) {
+    const offset = (page - 1) * size
+    const last = Math.max(1, Math.ceil(total / size))
+    const end = Math.min(last, Math.max(5, page + 2))
+    const pages = Array.from(
+        { length: Math.min(5, end) },
+        (_, i) => Math.max(1, end - 4) + i,
+    )
+    return (
+        <nav
+            aria-label={`${label} pagination`}
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 bg-white px-4 py-3 text-xs text-gray-600 tabular-nums dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+        >
+            <label className="flex items-center gap-2">
+                Rows per page
+                <select
+                    value={size}
+                    onChange={(event) => onSize(Number(event.target.value))}
+                    className="rounded-md border border-gray-200 bg-transparent py-1 pr-7 pl-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                >
+                    {[10, 25, 50, 100].map((n) => (
+                        <option key={n}>{n}</option>
+                    ))}
+                </select>
+            </label>
+            <span aria-live="polite">
+                {offset + 1}–{offset + count} of {total}
+            </span>
+            <div className="flex max-w-full items-center gap-1">
+                <button
+                    type="button"
+                    className={pageButton}
+                    aria-label="First page"
+                    disabled={page === 1}
+                    onClick={() => onPage(1)}
+                >
+                    <ChevronsLeft className="size-4" />
+                </button>
+                <button
+                    type="button"
+                    className={pageButton}
+                    aria-label="Previous page"
+                    disabled={page === 1}
+                    onClick={() => onPage(page - 1)}
+                >
+                    <ChevronLeft className="size-4" />
+                </button>
+                {pages.map((n) => (
+                    <button
+                        type="button"
+                        key={n}
+                        aria-label={`Page ${n}`}
+                        aria-current={page === n ? 'page' : undefined}
+                        className={`${pageButton} aria-[current=page]:bg-cyan-700 aria-[current=page]:font-semibold aria-[current=page]:text-white`}
+                        onClick={() => {
+                            if (page !== n) onPage(n)
+                        }}
+                    >
+                        {n}
+                    </button>
+                ))}
+                <button
+                    type="button"
+                    className={pageButton}
+                    aria-label="Next page"
+                    disabled={page === last}
+                    onClick={() => onPage(page + 1)}
+                >
+                    <ChevronRight className="size-4" />
+                </button>
+                <button
+                    type="button"
+                    className={pageButton}
+                    aria-label="Last page"
+                    disabled={page === last}
+                    onClick={() => onPage(last)}
+                >
+                    <ChevronsRight className="size-4" />
+                </button>
+            </div>
+        </nav>
+    )
+}
+
+type UserKey = 'user' | 'tenant' | 'created' | 'login'
+const userColumns: readonly Column<User, UserKey>[] = [
+    { key: 'user', label: 'User', sort: 'text', value: (user) => user.name || user.email },
+    { key: 'tenant', label: 'Tenant', hidden: 'hidden sm:block', sort: 'text', value: (user) => user.tenant_name },
+    { key: 'created', label: 'Created', hidden: 'hidden md:block', sort: 'date', value: (user) => user.created_at, className: 'text-xs tabular-nums' },
+    { key: 'login', label: 'Last Login', hidden: 'hidden lg:block', sort: 'date', value: (user) => user.last_login, className: 'text-xs tabular-nums' },
+]
+const userLayout =
+    'grid items-center grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_9rem] md:grid-cols-[minmax(0,1fr)_9rem_7rem] lg:grid-cols-[minmax(0,1fr)_9rem_7rem_7rem] [&>*]:min-w-0'
+
+function UsersTable({ users }: { users: User[] }) {
+    const grid = useGrid<UserKey>()
+    const view = sliceRows(users, userColumns, grid)
+    return (
+        <div className={tableCard}>
+            <AdminGrid
+                label="Users"
+                columns={userColumns}
+                layout={userLayout}
+                rows={view.rows}
+                rowKey={(user) => user.id}
+                sort={grid.sort}
+                onSort={grid.toggleSort}
+                page={view.page}
+                empty="No users yet"
+            >
+                {(user, key) => {
+                    switch (key) {
+                        case 'user':
+                            return (
+                                <div className="min-w-0">
+                                    <div className="truncate font-medium text-gray-900 dark:text-white">{user.name || '-'}</div>
+                                    <div className="truncate text-sm text-gray-500 dark:text-gray-400" title={user.email}>{user.email}</div>
+                                    <div className="truncate text-xs text-gray-500 sm:hidden dark:text-gray-400">
+                                        {user.tenant_name || '-'} · {dateLabel(user.created_at)}
+                                    </div>
+                                </div>
+                            )
+                        case 'tenant':
+                            return (
+                                <span className="block truncate" title={user.tenant_name ?? undefined}>
+                                    {user.tenant_name || '-'}
+                                </span>
+                            )
+                        case 'created':
+                            return dateLabel(user.created_at)
+                        case 'login':
+                            return dateLabel(user.last_login)
+                    }
+                }}
+            </AdminGrid>
+            {view.total > 0 && (
+                <AdminPager
+                    label="Users"
+                    page={view.page}
+                    size={grid.size}
+                    count={view.rows.length}
+                    total={view.total}
+                    onPage={grid.showPage}
+                    onSize={grid.showSize}
+                />
+            )}
+        </div>
+    )
+}
+
+type TenantKey = 'tenant' | 'plan' | 'users' | 'created' | 'url'
+const tenantColumns: readonly Column<Tenant, TenantKey>[] = [
+    { key: 'tenant', label: 'Tenant', sort: 'text', value: (tenant) => tenant.display_name || tenant.realm_name },
+    { key: 'plan', label: 'Plan', sort: 'text', value: (tenant) => tenant.plan || 'free' },
+    { key: 'users', label: 'Users', hidden: 'hidden sm:block', sort: 'number', value: (tenant) => tenant.user_count, className: 'tabular-nums' },
+    { key: 'created', label: 'Created', hidden: 'hidden md:block', sort: 'date', value: (tenant) => tenant.created_at, className: 'text-xs tabular-nums' },
+    { key: 'url', label: 'K8s URL', hidden: 'hidden lg:block', sort: 'text', value: (tenant) => tenant.k8s_external_url },
+]
+const tenantLayout =
+    'grid items-center grid-cols-[minmax(0,1fr)_6.5rem] sm:grid-cols-[minmax(0,1fr)_6.5rem_4rem] md:grid-cols-[minmax(0,1fr)_6.5rem_4rem_7rem] lg:grid-cols-[minmax(0,1fr)_6.5rem_4rem_7rem_minmax(0,12rem)] [&>*]:min-w-0'
+
+function TenantsTable({ tenants }: { tenants: Tenant[] }) {
+    const grid = useGrid<TenantKey>()
+    const view = sliceRows(tenants, tenantColumns, grid)
+    return (
+        <div className={tableCard}>
+            <AdminGrid
+                label="Tenants"
+                columns={tenantColumns}
+                layout={tenantLayout}
+                rows={view.rows}
+                rowKey={(tenant) => tenant.id}
+                sort={grid.sort}
+                onSort={grid.toggleSort}
+                page={view.page}
+                empty="No tenants yet"
+            >
+                {(tenant, key) => {
+                    switch (key) {
+                        case 'tenant':
+                            return (
+                                <div className="min-w-0">
+                                    <div className="truncate font-medium text-gray-900 dark:text-white">{tenant.display_name || 'Unnamed'}</div>
+                                    <div className="truncate text-sm text-gray-500 dark:text-gray-400">{tenant.realm_name}</div>
+                                    <div className="truncate text-xs text-gray-500 sm:hidden dark:text-gray-400">
+                                        {tenant.user_count} users · {dateLabel(tenant.created_at)}
+                                    </div>
+                                </div>
+                            )
+                        case 'plan':
+                            return <Pill tone={planTone(tenant.plan || 'free')}>{tenant.plan || 'free'}</Pill>
+                        case 'users':
+                            return tenant.user_count
+                        case 'created':
+                            return dateLabel(tenant.created_at)
+                        case 'url':
+                            return tenant.k8s_external_url ? (
+                                <a
+                                    href={tenant.k8s_external_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={tenant.k8s_external_url}
+                                    className="block truncate text-cyan-600 hover:underline dark:text-cyan-400"
+                                >
+                                    {tenant.k8s_external_url}
+                                </a>
+                            ) : (
+                                '-'
+                            )
+                    }
+                }}
+            </AdminGrid>
+            {view.total > 0 && (
+                <AdminPager
+                    label="Tenants"
+                    page={view.page}
+                    size={grid.size}
+                    count={view.rows.length}
+                    total={view.total}
+                    onPage={grid.showPage}
+                    onSize={grid.showSize}
+                />
+            )}
+        </div>
+    )
+}
+
+type InstanceKey = 'instance' | 'namespace' | 'status' | 'tier' | 'actions'
+const instanceColumns: readonly Column<Instance, InstanceKey>[] = [
+    { key: 'instance', label: 'Instance', sort: 'text', value: (instance) => instance.tenant_name },
+    { key: 'namespace', label: 'Namespace', hidden: 'hidden md:block', sort: 'text', value: (instance) => instance.namespace },
+    { key: 'status', label: 'Status', hidden: 'hidden sm:block', sort: 'text', value: (instance) => instance.status },
+    { key: 'tier', label: 'Tier', hidden: 'hidden lg:block', sort: 'text', value: (instance) => instance.tier },
+    { key: 'actions', label: 'Actions', className: 'whitespace-nowrap' },
+]
+// Visible cells per breakpoint: instance+actions, +status (sm), +namespace (md), +tier (lg).
+const instanceLayout =
+    'grid items-center grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_6.5rem_auto] md:grid-cols-[minmax(0,1fr)_8rem_6.5rem_auto] lg:grid-cols-[minmax(0,1fr)_8rem_6.5rem_5rem_auto] [&>*]:min-w-0'
+
+function InstancesTable({
+    instances,
+    actionLoading,
+    onAction,
+}: {
+    instances: Instance[]
+    actionLoading: string | null
+    onAction: (tenantId: string, action: 'suspend' | 'resume' | 'delete') => void
+}) {
+    const grid = useGrid<InstanceKey>()
+    const view = sliceRows(instances, instanceColumns, grid)
+    return (
+        <div className={tableCard}>
+            <AdminGrid
+                label="K8s instances"
+                columns={instanceColumns}
+                layout={instanceLayout}
+                rows={view.rows}
+                rowKey={(instance) => instance.tenant_id}
+                sort={grid.sort}
+                onSort={grid.toggleSort}
+                page={view.page}
+                empty="No K8s instances provisioned yet"
+            >
+                {(instance, key) => {
+                    switch (key) {
+                        case 'instance':
+                            return (
+                                <div className="min-w-0">
+                                    <div className="truncate font-medium text-gray-900 dark:text-white">{instance.tenant_name}</div>
+                                    <div className="truncate text-xs text-gray-500 sm:hidden dark:text-gray-400">
+                                        {instance.namespace} · {instance.status}
+                                    </div>
+                                </div>
+                            )
+                        case 'namespace':
+                            return (
+                                <span className="block truncate" title={instance.namespace}>
+                                    {instance.namespace}
+                                </span>
+                            )
+                        case 'status':
+                            return <Pill tone={statusTone(instance.status)}>{instance.status}</Pill>
+                        case 'tier':
+                            return instance.tier
+                        case 'actions':
+                            return (
+                                <div className="flex gap-2">
+                                    {instance.status === 'running' ? (
+                                        <button
+                                            onClick={() => onAction(instance.tenant_id, 'suspend')}
+                                            disabled={actionLoading === `${instance.tenant_id}-suspend`}
+                                            className="px-3 py-1 text-xs bg-yellow-100 text-yellow-800 rounded hover:bg-yellow-200 disabled:opacity-50"
+                                        >
+                                            {actionLoading === `${instance.tenant_id}-suspend` ? '...' : 'Suspend'}
+                                        </button>
+                                    ) : (
+                                        <button
+                                            onClick={() => onAction(instance.tenant_id, 'resume')}
+                                            disabled={actionLoading === `${instance.tenant_id}-resume`}
+                                            className="px-3 py-1 text-xs bg-green-100 text-green-800 rounded hover:bg-green-200 disabled:opacity-50"
+                                        >
+                                            {actionLoading === `${instance.tenant_id}-resume` ? '...' : 'Resume'}
+                                        </button>
+                                    )}
+                                    <button
+                                        onClick={() => {
+                                            if (confirm('Are you sure you want to delete this instance? This cannot be undone.')) {
+                                                onAction(instance.tenant_id, 'delete')
+                                            }
+                                        }}
+                                        disabled={actionLoading === `${instance.tenant_id}-delete`}
+                                        className="px-3 py-1 text-xs bg-red-100 text-red-800 rounded hover:bg-red-200 disabled:opacity-50"
+                                    >
+                                        {actionLoading === `${instance.tenant_id}-delete` ? '...' : 'Delete'}
+                                    </button>
+                                </div>
+                            )
+                    }
+                }}
+            </AdminGrid>
+            {view.total > 0 && (
+                <AdminPager
+                    label="K8s instances"
+                    page={view.page}
+                    size={grid.size}
+                    count={view.rows.length}
+                    total={view.total}
+                    onPage={grid.showPage}
+                    onSize={grid.showSize}
+                />
+            )}
+        </div>
+    )
+}
+
 export default function AdminDashboard() {
     const { data: session, status } = useSession()
     const router = useRouter()
@@ -192,9 +784,6 @@ export default function AdminDashboard() {
         try {
             // accessToken is on the session object directly, not session.user
             const token = (session as any)?.accessToken
-            console.log('Admin dashboard - full session:', JSON.stringify(session, null, 2))
-            console.log('Admin dashboard - token:', token ? `${token.substring(0, 50)}...` : 'NO TOKEN')
-            console.log('Admin dashboard - session keys:', session ? Object.keys(session) : 'no session')
 
             if (!token) {
                 throw new Error('No access token available')
@@ -206,9 +795,9 @@ export default function AdminDashboard() {
             }
 
             const [dashboardRes, alertsRes, tenantsRes] = await Promise.all([
-                fetch(`${API_BASE}/v1/admin/dashboard`, { headers }),
-                fetch(`${API_BASE}/v1/admin/alerts`, { headers }),
-                fetch(`${API_BASE}/v1/admin/tenants?limit=50`, { headers })
+                fetch(`${API_BASE}/v1/admin/dashboard`, { headers, credentials: 'omit' }),
+                fetch(`${API_BASE}/v1/admin/alerts`, { headers, credentials: 'omit' }),
+                fetch(`${API_BASE}/v1/admin/tenants?limit=50`, { headers, credentials: 'omit' })
             ])
 
             if (!dashboardRes.ok) {
@@ -254,7 +843,8 @@ export default function AdminDashboard() {
         try {
             const token = (session as any)?.accessToken
             const res = await fetch(`${API_BASE}/v1/admin/users?limit=50`, {
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers: { 'Authorization': `Bearer ${token}` },
+                credentials: 'omit'
             })
             if (res.ok) {
                 const data = await res.json()
@@ -269,7 +859,8 @@ export default function AdminDashboard() {
         try {
             const token = (session as any)?.accessToken
             const res = await fetch(`${API_BASE}/v1/admin/tenants?limit=50`, {
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers: { 'Authorization': `Bearer ${token}` },
+                credentials: 'omit'
             })
             if (res.ok) {
                 const data = await res.json()
@@ -284,7 +875,8 @@ export default function AdminDashboard() {
         try {
             const token = (session as any)?.accessToken
             const res = await fetch(`${API_BASE}/v1/admin/instances`, {
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers: { 'Authorization': `Bearer ${token}` },
+                credentials: 'omit'
             })
             if (res.ok) {
                 const data = await res.json()
@@ -301,7 +893,8 @@ export default function AdminDashboard() {
             const token = (session as any)?.accessToken
             const res = await fetch(`${API_BASE}/v1/admin/instances/${tenantId}/${action}`, {
                 method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers: { 'Authorization': `Bearer ${token}` },
+                credentials: 'omit'
             })
             if (res.ok) {
                 fetchInstances()
@@ -322,7 +915,7 @@ export default function AdminDashboard() {
         if (activeTab === 'instances') fetchInstances()
     }, [activeTab])
 
-    if (status === 'loading' || loading) {
+    if (status === 'loading') {
         return (
             <div className="flex items-center justify-center h-full">
                 <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-600"></div>
@@ -342,9 +935,25 @@ export default function AdminDashboard() {
         )
     }
 
+    const token = (session as { accessToken?: string } | null)?.accessToken
+    // Preserve in-flight switch requests when dashboard metrics finish or refresh.
+    const sessionControl = token && <TenantSessionControl key="session-control" apiBase={API_BASE} token={token} />
+    const operationalStatus = token && <OperationalStatus apiBase={API_BASE} token={token} />
+
+    if (loading) {
+        return (
+            <div className="flex h-full flex-col overflow-auto">
+                {sessionControl}
+                <p role="status" className="text-center text-sm text-gray-500 dark:text-gray-400">Loading dashboard…</p>
+            </div>
+        )
+    }
+
     if (error) {
         return (
-            <div className="flex items-center justify-center h-full">
+            <div className="flex h-full flex-col overflow-auto">
+                {sessionControl}
+                {operationalStatus}
                 <div className="text-center">
                     <AlertIcon className="h-16 w-16 text-red-500 mx-auto mb-4" />
                     <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Error Loading Dashboard</h2>
@@ -361,14 +970,14 @@ export default function AdminDashboard() {
     }
 
     return (
-        <div className="h-full flex flex-col overflow-hidden">
+        <div className="h-full flex flex-col overflow-auto">
             {/* Header */}
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
                 <div className="flex items-center gap-3">
                     <ShieldIcon className="h-8 w-8 text-cyan-600" />
                     <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Admin Dashboard</h1>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Link
                         href="/dashboard/admin/users"
                         className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
@@ -390,6 +999,9 @@ export default function AdminDashboard() {
                     </button>
                 </div>
             </div>
+
+            {sessionControl}
+            {operationalStatus}
 
             {/* Alerts */}
             {alerts.length > 0 && (
@@ -512,41 +1124,41 @@ export default function AdminDashboard() {
                 {activeTab === 'overview' && (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                         {/* Recent Users */}
-                        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
-                            <div className="p-4 border-b border-gray-200 dark:border-gray-700">
-                                <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Recent Users</h3>
+                        <div className="self-start bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
+                            <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+                                <h3 className="text-base font-semibold text-gray-900 dark:text-white">Recent Users</h3>
                             </div>
                             <div className="divide-y divide-gray-200 dark:divide-gray-700">
                                 {users.slice(0, 5).map((user) => (
-                                    <div key={user.id} className="p-4 flex items-center justify-between">
-                                        <div>
-                                            <p className="font-medium text-gray-900 dark:text-white">{user.name || user.email}</p>
-                                            <p className="text-sm text-gray-500 dark:text-gray-400">{user.email}</p>
+                                    <div key={user.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                                        <div className="min-w-0">
+                                            <p className="truncate font-medium text-gray-900 dark:text-white">{user.name || user.email}</p>
+                                            <p className="truncate text-sm text-gray-500 dark:text-gray-400">{user.email}</p>
                                         </div>
-                                        <span className="text-xs text-gray-400">
+                                        <span className="shrink-0 text-xs text-gray-400 tabular-nums">
                                             {new Date(user.created_at).toLocaleDateString()}
                                         </span>
                                     </div>
                                 ))}
                                 {users.length === 0 && (
-                                    <p className="p-4 text-gray-500 dark:text-gray-400 text-center">No users yet</p>
+                                    <p className="px-4 py-3 text-sm text-gray-500 dark:text-gray-400 text-center">No users yet</p>
                                 )}
                             </div>
                         </div>
 
                         {/* Recent Tenants */}
-                        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
-                            <div className="p-4 border-b border-gray-200 dark:border-gray-700">
-                                <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Recent Tenants</h3>
+                        <div className="self-start bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
+                            <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+                                <h3 className="text-base font-semibold text-gray-900 dark:text-white">Recent Tenants</h3>
                             </div>
                             <div className="divide-y divide-gray-200 dark:divide-gray-700">
                                 {tenants.slice(0, 5).map((tenant) => (
-                                    <div key={tenant.id} className="p-4 flex items-center justify-between">
-                                        <div>
-                                            <p className="font-medium text-gray-900 dark:text-white">{tenant.display_name || 'Unnamed'}</p>
-                                            <p className="text-sm text-gray-500 dark:text-gray-400">{tenant.realm_name}</p>
+                                    <div key={tenant.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                                        <div className="min-w-0">
+                                            <p className="truncate font-medium text-gray-900 dark:text-white">{tenant.display_name || 'Unnamed'}</p>
+                                            <p className="truncate text-sm text-gray-500 dark:text-gray-400">{tenant.realm_name}</p>
                                         </div>
-                                        <span className={`px-2 py-1 text-xs rounded-full ${tenant.plan === 'enterprise' ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300' :
+                                        <span className={`shrink-0 px-2 py-0.5 text-xs rounded-full ${tenant.plan === 'enterprise' ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300' :
                                                 tenant.plan === 'pro' ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300' :
                                                     'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
                                             }`}>
@@ -555,174 +1167,21 @@ export default function AdminDashboard() {
                                     </div>
                                 ))}
                                 {tenants.length === 0 && (
-                                    <p className="p-4 text-gray-500 dark:text-gray-400 text-center">No tenants yet</p>
+                                    <p className="px-4 py-3 text-sm text-gray-500 dark:text-gray-400 text-center">No tenants yet</p>
                                 )}
                             </div>
                         </div>
                     </div>
                 )}
 
-                {activeTab === 'users' && (
-                    <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
-                        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                            <thead className="bg-gray-50 dark:bg-gray-900">
-                                <tr>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">User</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Tenant</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Created</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Last Login</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                                {users.map((user) => (
-                                    <tr key={user.id}>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <div>
-                                                <div className="font-medium text-gray-900 dark:text-white">{user.name || '-'}</div>
-                                                <div className="text-sm text-gray-500 dark:text-gray-400">{user.email}</div>
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                                            {user.tenant_name || '-'}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                                            {new Date(user.created_at).toLocaleDateString()}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                                            {user.last_login ? new Date(user.last_login).toLocaleDateString() : '-'}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
-
-                {activeTab === 'tenants' && (
-                    <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
-                        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                            <thead className="bg-gray-50 dark:bg-gray-900">
-                                <tr>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Tenant</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Plan</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Users</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Created</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">K8s URL</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                                {tenants.map((tenant) => (
-                                    <tr key={tenant.id}>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <div>
-                                                <div className="font-medium text-gray-900 dark:text-white">{tenant.display_name || 'Unnamed'}</div>
-                                                <div className="text-sm text-gray-500 dark:text-gray-400">{tenant.realm_name}</div>
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <span className={`px-2 py-1 text-xs rounded-full ${tenant.plan === 'enterprise' ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300' :
-                                                    tenant.plan === 'pro' ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300' :
-                                                        'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
-                                                }`}>
-                                                {tenant.plan || 'free'}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                                            {tenant.user_count}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                                            {new Date(tenant.created_at).toLocaleDateString()}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            {tenant.k8s_external_url ? (
-                                                <a href={tenant.k8s_external_url} target="_blank" rel="noopener noreferrer" className="text-cyan-600 hover:underline">
-                                                    {tenant.k8s_external_url}
-                                                </a>
-                                            ) : '-'}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
-
+                {activeTab === 'users' && <UsersTable users={users} />}
+                {activeTab === 'tenants' && <TenantsTable tenants={tenants} />}
                 {activeTab === 'instances' && (
-                    <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
-                        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                            <thead className="bg-gray-50 dark:bg-gray-900">
-                                <tr>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Instance</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Namespace</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Status</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Tier</th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                                {instances.map((instance) => (
-                                    <tr key={instance.tenant_id}>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <div className="font-medium text-gray-900 dark:text-white">{instance.tenant_name}</div>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                                            {instance.namespace}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <span className={`px-2 py-1 text-xs rounded-full ${instance.status === 'running' ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300' :
-                                                    instance.status === 'suspended' ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-300' :
-                                                        'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
-                                                }`}>
-                                                {instance.status}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                                            {instance.tier}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm">
-                                            <div className="flex gap-2">
-                                                {instance.status === 'running' ? (
-                                                    <button
-                                                        onClick={() => handleInstanceAction(instance.tenant_id, 'suspend')}
-                                                        disabled={actionLoading === `${instance.tenant_id}-suspend`}
-                                                        className="px-3 py-1 text-xs bg-yellow-100 text-yellow-800 rounded hover:bg-yellow-200 disabled:opacity-50"
-                                                    >
-                                                        {actionLoading === `${instance.tenant_id}-suspend` ? '...' : 'Suspend'}
-                                                    </button>
-                                                ) : (
-                                                    <button
-                                                        onClick={() => handleInstanceAction(instance.tenant_id, 'resume')}
-                                                        disabled={actionLoading === `${instance.tenant_id}-resume`}
-                                                        className="px-3 py-1 text-xs bg-green-100 text-green-800 rounded hover:bg-green-200 disabled:opacity-50"
-                                                    >
-                                                        {actionLoading === `${instance.tenant_id}-resume` ? '...' : 'Resume'}
-                                                    </button>
-                                                )}
-                                                <button
-                                                    onClick={() => {
-                                                        if (confirm('Are you sure you want to delete this instance? This cannot be undone.')) {
-                                                            handleInstanceAction(instance.tenant_id, 'delete')
-                                                        }
-                                                    }}
-                                                    disabled={actionLoading === `${instance.tenant_id}-delete`}
-                                                    className="px-3 py-1 text-xs bg-red-100 text-red-800 rounded hover:bg-red-200 disabled:opacity-50"
-                                                >
-                                                    {actionLoading === `${instance.tenant_id}-delete` ? '...' : 'Delete'}
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                                {instances.length === 0 && (
-                                    <tr>
-                                        <td colSpan={5} className="px-6 py-8 text-center text-gray-500 dark:text-gray-400">
-                                            No K8s instances provisioned yet
-                                        </td>
-                                    </tr>
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
+                    <InstancesTable
+                        instances={instances}
+                        actionLoading={actionLoading}
+                        onAction={handleInstanceAction}
+                    />
                 )}
             </div>
         </div>

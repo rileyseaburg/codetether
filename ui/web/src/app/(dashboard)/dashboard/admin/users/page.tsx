@@ -103,22 +103,42 @@ export default function AdminUsersPage() {
         })
     }, [users, search])
 
+    const selectUser = (user?: RBACUser) => {
+        setSelectedUserId(user?.id ?? null)
+        setDraftRoles([...(user?.opa_roles ?? [])].sort())
+    }
+
     const loadData = async () => {
         const token = getAuthToken()
+        setCatalog(null)
+        setUsers([])
         if (!token) {
             setLoading(false)
             setError('Sign in to manage users and roles.')
             return
         }
 
+        setLoading(true)
         try {
+            const get = (path: string) => fetch(`${API_BASE_URL}/v1/admin/${path}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                credentials: 'omit',
+            })
+            // Local development can run without the optional Keycloak admin gateway.
+            if (API_BASE_URL === '/api/dev-backend') {
+                const health = await get('health')
+                if (health.status === 401) {
+                    await signOut({ callbackUrl: '/login?error=session_expired' })
+                    return
+                }
+                if (health.status === 403) throw new Error('Admin access required.')
+                if (health.ok && (await health.json()).keycloak === 'not_configured') {
+                    throw new Error('User management requires the Keycloak admin gateway. Configure CODETETHER_KEYCLOAK_ADMIN_GATEWAY_ADDR and CODETETHER_KEYCLOAK_ADMIN_GATEWAY_TOKEN on the local API, then restart it.')
+                }
+            }
             const [rolesRes, usersRes] = await Promise.all([
-                fetch(`${API_BASE_URL}/v1/admin/rbac/roles`, {
-                    headers: { Authorization: `Bearer ${token}` },
-                }),
-                fetch(`${API_BASE_URL}/v1/admin/rbac/users?limit=200`, {
-                    headers: { Authorization: `Bearer ${token}` },
-                }),
+                get('rbac/roles'),
+                get('rbac/users?limit=200'),
             ])
 
             if (rolesRes.status === 401 || usersRes.status === 401) {
@@ -142,14 +162,7 @@ export default function AdminUsersPage() {
             setUsers(usersPayload.users || [])
             setRbacMetadata(usersPayload.metadata || rolePayload.metadata || null)
 
-            const preferredUserId =
-                selectedUserId && usersPayload.users.some((u) => u.id === selectedUserId)
-                    ? selectedUserId
-                    : usersPayload.users[0]?.id || null
-
-            setSelectedUserId(preferredUserId)
-            const nextSelected = usersPayload.users.find((u) => u.id === preferredUserId)
-            setDraftRoles([...(nextSelected?.opa_roles || [])].sort())
+            selectUser(usersPayload.users.find(u => u.id === selectedUserId) ?? usersPayload.users[0])
             setError(null)
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Failed to load RBAC data')
@@ -170,14 +183,6 @@ export default function AdminUsersPage() {
         loadData()
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [status, isAdmin])
-
-    useEffect(() => {
-        if (!selectedUser) {
-            setDraftRoles([])
-            return
-        }
-        setDraftRoles([...(selectedUser.opa_roles || [])].sort())
-    }, [selectedUser?.id])
 
     const toggleRole = (role: string) => {
         const hasRole = draftRoles.includes(role)
@@ -205,6 +210,7 @@ export default function AdminUsersPage() {
                 `${API_BASE_URL}/v1/admin/rbac/users/${encodeURIComponent(selectedUserId)}/roles`,
                 {
                     method: 'PUT',
+                    credentials: 'omit',
                     headers: {
                         Authorization: `Bearer ${token}`,
                         'Content-Type': 'application/json',
@@ -247,6 +253,7 @@ export default function AdminUsersPage() {
             const response = await fetch(`${API_BASE_URL}/v1/admin/rbac/roles/sync`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}` },
+                credentials: 'omit',
             })
             if (response.status === 401) {
                 await signOut({ callbackUrl: '/login?error=session_expired' })
@@ -299,8 +306,11 @@ export default function AdminUsersPage() {
             </div>
 
             {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+                <div role="alert" className="break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
                     {error}
+                    {isAdmin && !catalog && (
+                        <button className="ml-3 font-semibold underline" onClick={loadData}>Retry</button>
+                    )}
                 </div>
             )}
             {success && (
@@ -309,6 +319,7 @@ export default function AdminUsersPage() {
                 </div>
             )}
 
+            {isAdmin && catalog && <>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
                 <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
                     <p className="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">Realm</p>
@@ -364,7 +375,9 @@ export default function AdminUsersPage() {
                         {filteredUsers.map((user) => (
                             <button
                                 key={user.id}
-                                onClick={() => setSelectedUserId(user.id)}
+                                onClick={() => {
+                                    if (selectedUserId !== user.id) selectUser(user)
+                                }}
                                 className={`w-full rounded-lg px-3 py-2 text-left ${
                                     user.id === selectedUserId
                                         ? 'bg-cyan-600 text-white'
@@ -462,6 +475,7 @@ export default function AdminUsersPage() {
                     )}
                 </section>
             </div>
+            </>}
         </div>
     )
 }

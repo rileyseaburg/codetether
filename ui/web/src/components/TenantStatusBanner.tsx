@@ -2,6 +2,8 @@
 
 import { useSession } from 'next-auth/react'
 import { useState, useEffect } from 'react'
+import { useTenantApi } from '@/hooks/useTenantApi'
+import { isPageVisible } from '@/hooks/useVisibilityInterval'
 
 interface TenantHealth {
   status: 'healthy' | 'degraded' | 'offline' | 'loading'
@@ -43,48 +45,69 @@ function GlobeIcon(props: React.ComponentPropsWithoutRef<'svg'>) {
 
 export default function TenantStatusBanner() {
   const { data: session, status } = useSession()
-  const [health, setHealth] = useState<TenantHealth>({ status: 'loading' })
+  const [probe, setProbe] = useState<TenantHealth & { url: string }>()
   const [expanded, setExpanded] = useState(false)
 
-  const tenantSlug = session?.tenantSlug
-  const tenantApiUrl = session?.tenantApiUrl
-  const hasDedicatedInstance = !!(tenantSlug && tenantApiUrl?.includes(tenantSlug))
+  const { apiUrl: tenantApiUrl, tenantSlug, hasDedicatedInstance } = useTenantApi()
+  const local = tenantApiUrl === '/api/dev-backend'
+  const health: TenantHealth = probe && probe.url === tenantApiUrl ? probe : { status: 'loading' }
 
   // Check health of tenant's API
   useEffect(() => {
-    if (!tenantApiUrl || status !== 'authenticated') {
-      setHealth({ status: 'loading' })
-      return
-    }
+    if (!tenantApiUrl || status !== 'authenticated') return
 
+    const controller = new AbortController()
+    const report = (result: TenantHealth) => {
+      if (!controller.signal.aborted) setProbe({ ...result, url: tenantApiUrl })
+    }
     const checkHealth = async () => {
       const start = Date.now()
       try {
-        const response = await fetch(`${tenantApiUrl}/health`, {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
+        // The native development API reserves /health for cutover readiness.
+        const response = await fetch(`${tenantApiUrl}${local ? '/health/live' : '/health'}`, {
+          credentials: 'omit',
+          cache: 'no-store',
+          signal: controller.signal,
         })
         const latency = Date.now() - start
-        
         if (response.ok) {
           const data = await response.json()
-          setHealth({
-            status: 'healthy',
+          report({
+            status: local && data.status !== 'alive' ? 'degraded' : 'healthy',
             latency,
             timestamp: data.timestamp || new Date().toISOString(),
           })
         } else {
-          setHealth({ status: 'degraded', latency })
+          report({ status: 'degraded', latency })
         }
       } catch {
-        setHealth({ status: 'offline' })
+        report({ status: 'offline' })
       }
     }
 
     checkHealth()
-    const interval = setInterval(checkHealth, 30000) // Check every 30s
-    return () => clearInterval(interval)
-  }, [tenantApiUrl, status])
+    let skippedWhileHidden = false
+    const interval = setInterval(() => {
+      if (isPageVisible()) {
+        skippedWhileHidden = false
+        void checkHealth()
+      } else {
+        skippedWhileHidden = true
+      }
+    }, 30000) // Check every 30s
+    const onVisibilityChange = () => {
+      if (isPageVisible() && skippedWhileHidden) {
+        skippedWhileHidden = false
+        void checkHealth()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      controller.abort()
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [tenantApiUrl, status, local])
 
   if (status === 'loading') {
     return (
@@ -106,7 +129,7 @@ export default function TenantStatusBanner() {
   }
 
   const statusText = {
-    healthy: 'Connected',
+    healthy: local ? 'API reachable' : 'Connected',
     degraded: 'Degraded',
     offline: 'Offline',
     loading: 'Connecting...',
@@ -131,7 +154,9 @@ export default function TenantStatusBanner() {
 
             {/* Tenant Info */}
             <div className="flex items-center gap-2 text-cyan-400">
-              {hasDedicatedInstance ? (
+              {local ? (
+                <span className="text-sm font-semibold">Development API</span>
+              ) : hasDedicatedInstance ? (
                 <>
                   <ShieldCheckIcon className="h-5 w-5" />
                   <span className="text-sm font-semibold">Isolated Instance</span>
@@ -165,7 +190,12 @@ export default function TenantStatusBanner() {
       </div>
 
       {/* Expanded Details */}
-      {expanded && (
+      {expanded && local && (
+        <p className="px-4 pb-4 text-sm text-gray-300">
+          This checks whether the local API responds. Individual services may still be unavailable.
+        </p>
+      )}
+      {expanded && !local && (
         <div className="px-4 pb-4 border-t border-cyan-500/10 pt-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Isolation Status */}

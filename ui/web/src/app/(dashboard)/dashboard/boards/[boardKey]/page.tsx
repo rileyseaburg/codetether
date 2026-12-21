@@ -12,6 +12,7 @@ import { DependencyGraphView } from './components/DependencyGraphView'
 import { TicketDetailDrawer } from './components/TicketDetailDrawer'
 import { PromptKickoffBar } from './components/PromptKickoffBar'
 import { BoardTutorialCard } from './components/BoardTutorialCard'
+import { CopyableError } from '../CopyableError'
 
 /** Live board workspace. @example <BoardWorkspacePage /> */
 export default function BoardWorkspacePage() {
@@ -68,7 +69,7 @@ export default function BoardWorkspacePage() {
   const select = (ticket: Ticket) => setSelected(ticket.id)
   return <main className="space-y-5 p-6">
     <header className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">{board?.name ?? boardKey}</h1><div className="flex items-center gap-2">{!showGuide && <button type="button" onClick={reopenGuide} className="rounded border px-3 py-1 text-sm">Guide</button>}<span role="status" className={`rounded-full px-3 py-1 text-sm ${stream.connected ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>{stream.connected ? 'Live' : 'Disconnected / connecting'}</span></div></header>
-    {(error || stream.error) && <div role="alert" className="rounded bg-red-50 p-3 text-red-800">{error}{error && stream.error && <br />}{stream.error}</div>}
+    {(error || stream.error) && <CopyableError message={[error, stream.error].filter(Boolean).join('\n')} />}
     {!board ? <p role="status">{error ? 'Board unavailable.' : 'Loading board…'}</p> : <>
       <nav aria-label="Board views" className="flex gap-2">{['Kanban', 'Table', 'Graph'].map(name => <button type="button" key={name} aria-pressed={view === name} onClick={() => setView(name)} className={`rounded border px-3 py-2 ${view === name ? 'bg-blue-600 text-white' : ''}`}>{name}</button>)}</nav>
       {showGuide && <BoardTutorialCard board={board} tickets={tickets} workers={workers} workspaces={workspaces} apiUrl={apiUrl} onDismiss={dismissGuide} onOpenTicket={ticketId => setSelected(ticketId)} />}

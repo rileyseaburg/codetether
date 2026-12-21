@@ -9,6 +9,8 @@ import { ModelSelector } from '@/components/ModelSelector'
 import { WorkerSelector } from '@/components/WorkerSelector'
 import { useRalphStore } from './ralph/store'
 import { useTenantApi } from '@/hooks/useTenantApi'
+import { useVisibilityInterval } from '@/hooks/useVisibilityInterval'
+import { watchWorkspaceEvents } from '@/lib/workspace-stream'
 import { WorkspaceBrowser } from './components/workspace-home/WorkspaceBrowser'
 import {
     listWorkspacesV1AgentWorkspacesListGet,
@@ -421,7 +423,6 @@ export default function DashboardPage() {
     const [swarmTimeoutSecs, setSwarmTimeoutSecs] = useState(600)
     const [swarmParallelEnabled, setSwarmParallelEnabled] = useState(true)
     const [swarmMonitor, setSwarmMonitor] = useState<SwarmMonitorState>(INITIAL_SWARM_MONITOR)
-    const swarmEventSourceRef = useRef<EventSource | null>(null)
     const [showRegisterModal, setShowRegisterModal] = useState(false)
     const [showWorkspaceWizard, setShowWorkspaceWizard] = useState(false)
     const [workspaceWizardStep, setWorkspaceWizardStep] = useState(0)
@@ -594,62 +595,24 @@ export default function DashboardPage() {
     }, [ingestSwarmLine, upsertRoutingSnapshot])
 
     useEffect(() => {
-        if (swarmEventSourceRef.current) {
-            swarmEventSourceRef.current.close()
-            swarmEventSourceRef.current = null
-        }
-
         setSwarmMonitor(INITIAL_SWARM_MONITOR)
-
-        if (!activeWorkspaceId) {
-            return
-        }
-
-        // Handle relative API URLs (e.g., "/api") by resolving against window.location
-        const baseApiUrl = apiUrl.startsWith('/') ? `${window.location.origin}${apiUrl}` : apiUrl
-        const baseUrl = baseApiUrl.replace(/\/+$/, '')
-        const sseUrl = new URL(`${baseUrl}/v1/agent/workspaces/${encodeURIComponent(activeWorkspaceId)}/events`)
-        if (session?.accessToken) {
-            sseUrl.searchParams.set('access_token', session.accessToken)
-        }
-        const eventSource = new EventSource(sseUrl.toString())
-        swarmEventSourceRef.current = eventSource
-
-        eventSource.onopen = () => {
-            setSwarmMonitor((prev) => ({ ...prev, connected: true }))
-        }
-
-        eventSource.onerror = () => {
-            setSwarmMonitor((prev) => ({ ...prev, connected: false }))
-        }
-
-        eventSource.addEventListener('message', (rawEvent) => {
-            const event = rawEvent as MessageEvent<string>
-            if (!event.data) return
-            try {
-                ingestSwarmPayload(JSON.parse(event.data))
-            } catch {
-                ingestSwarmPayload(event.data)
-            }
+        if (!activeWorkspaceId || !isAuthenticated) return
+        const controller = new AbortController()
+        void watchWorkspaceEvents({
+            apiUrl, workspaceId: activeWorkspaceId, tenantId,
+            accessToken: session?.accessToken, signal: controller.signal,
+            onConnection: connected => setSwarmMonitor(prev => ({ ...prev, connected })),
+            onEvent: (event, data) => {
+                if (!data || (event !== 'message' && event !== 'status')) return
+                try {
+                    ingestSwarmPayload(JSON.parse(data))
+                } catch {
+                    ingestSwarmPayload(data)
+                }
+            },
         })
-
-        eventSource.addEventListener('status', (rawEvent) => {
-            const event = rawEvent as MessageEvent<string>
-            if (!event.data) return
-            try {
-                ingestSwarmPayload(JSON.parse(event.data))
-            } catch {
-                ingestSwarmPayload(event.data)
-            }
-        })
-
-        return () => {
-            eventSource.close()
-            if (swarmEventSourceRef.current === eventSource) {
-                swarmEventSourceRef.current = null
-            }
-        }
-    }, [activeWorkspaceId, apiUrl, ingestSwarmPayload, session?.accessToken])
+        return () => controller.abort()
+    }, [activeWorkspaceId, apiUrl, tenantId, isAuthenticated, ingestSwarmPayload, session?.accessToken])
 
     useEffect(() => {
         if (!activeWorkspaceId) {
@@ -848,22 +811,22 @@ export default function DashboardPage() {
         }
     }, [activeWorkspaceId, upsertRoutingSnapshot])
 
-    useEffect(() => {
-        // Wait until we have an auth token before making SDK calls
-        if (!session?.accessToken && !hasApiAuthToken()) return
-
+    const pollDashboard = useCallback(() => {
         loadWorkspaces()
         loadWorkers()
         loadAgentDefinitions()
         loadRoutingFromTasks()
-        const interval = setInterval(() => {
-            loadWorkspaces()
-            loadWorkers()
-            loadAgentDefinitions()
-            loadRoutingFromTasks()
-        }, 10000)
-        return () => clearInterval(interval)
-    }, [loadWorkspaces, loadWorkers, loadAgentDefinitions, loadRoutingFromTasks, session?.accessToken])
+    }, [loadWorkspaces, loadWorkers, loadAgentDefinitions, loadRoutingFromTasks])
+
+    const hasDashboardAuth = Boolean(session?.accessToken || hasApiAuthToken())
+
+    useEffect(() => {
+        // Wait until we have an auth token before making SDK calls
+        if (!hasDashboardAuth) return
+        pollDashboard()
+    }, [pollDashboard, hasDashboardAuth])
+
+    useVisibilityInterval(pollDashboard, hasDashboardAuth ? 10000 : null)
 
     useEffect(() => {
         const triggerWorkers = workers.filter((w) => w.is_sse_connected)

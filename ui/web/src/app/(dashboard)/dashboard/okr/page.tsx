@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { useTenantApi } from '@/hooks/useTenantApi'
+import { useVisibilityInterval } from '@/hooks/useVisibilityInterval'
 
 interface KeyResult {
     id: string
@@ -201,9 +202,16 @@ export default function OKRPage() {
         }
         setLoading(true)
         Promise.all([fetchOkrs(), fetchStats()]).finally(() => setLoading(false))
-        const interval = setInterval(() => { fetchOkrs(); fetchStats() }, 15000)
-        return () => { clearInterval(interval); listRequest.current += 1 }
+        return () => { listRequest.current += 1 }
     }, [isAuthenticated, hasTenant, fetchOkrs, fetchStats])
+
+    useVisibilityInterval(
+        () => {
+            fetchOkrs()
+            fetchStats()
+        },
+        isAuthenticated && hasTenant ? 15000 : null,
+    )
 
     useEffect(() => {
         if (expandedOkr) fetchRuns(expandedOkr)

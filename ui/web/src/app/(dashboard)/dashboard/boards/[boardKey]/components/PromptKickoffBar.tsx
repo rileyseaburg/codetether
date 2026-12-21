@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { kickoffBoardPrompt, type TenantFetcher } from '@/lib/boards/client'
 import { useBoardRuntime } from '@/lib/boards/runtime'
 import type { DispatchTicketResponse } from '@/lib/boards/types'
+import { CopyableError } from '../../CopyableError'
 
 type Runtime = ReturnType<typeof useBoardRuntime>
 type Props = { boardId: string; boardWorkspaceId?: string | null; defaultRepo?: string | null; fetcher: TenantFetcher; agents: Runtime['agents']; workers: Runtime['workers']; workspaces: Runtime['workspaces']; onCreated: (ticketId: string) => void }
@@ -27,7 +28,7 @@ export function PromptKickoffBar({ boardId, boardWorkspaceId, defaultRepo, fetch
       <label>Workspace <select className={selectClass} value={workspace} onChange={event => setWorkspace(event.target.value)}><option value="">Select workspace</option>{workspaces.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <label>Worker <select className={selectClass} value={worker} onChange={event => setWorker(event.target.value)}><option value="">Any worker</option>{workers.map(item => <option key={item.worker_id} value={item.worker_id}>{item.name || item.worker_id}</option>)}</select></label>
       <button type="button" disabled={busy || !hasWorkspace || !prompt.trim()} onClick={() => void submit()} className="rounded bg-blue-600 px-4 py-2 text-white focus-visible:outline-2 focus-visible:outline-cyan-600 disabled:opacity-50">{busy ? 'Starting…' : 'Kick Off Task → PR'}</button></div>
-    {!hasWorkspace && <p className="text-sm text-amber-800 dark:text-amber-300">Select an available workspace to start this task.</p>}{error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
+    {!hasWorkspace && <p className="text-sm text-amber-800 dark:text-amber-300">Select an available workspace to start this task.</p>}{error && <CopyableError message={error} />}
     {result && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-gray-700 dark:text-gray-300">{result.ticket_key} · {result.suggested_branch} · Task {result.task_id} · Notified {result.notified_workers}<button type="button" onClick={() => onCreated(result.ticket_id)} className="rounded text-cyan-700 underline hover:text-cyan-600 dark:text-cyan-400 dark:hover:text-cyan-300">Open ticket</button></div>}
   </section>
 }

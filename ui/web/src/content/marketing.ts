@@ -1,16 +1,16 @@
 export const heroMetrics = [
-  { value: '60+', label: 'registered tool IDs' },
-  { value: '∞', label: 'workspace context via RLM' },
-  { value: '11', label: 'release targets' },
+  { value: '60+', label: 'built-in tools' },
+  { value: 'OPA', label: 'policy-gated calls' },
+  { value: 'SPIFFE', label: 'worker identity' },
 ]
 
 export const heroTrustSignals = [
-  'Rust-native runtime',
-  'GitHub App integration',
-  'OKR → PRD → Ralph',
-  'Swarm orchestration',
-  'MCP + A2A',
-  'OPA RBAC',
+  'Rust-native control plane',
+  'Forgejo & GitHub PR sync',
+  'Live Kanban & SSE board',
+  'Isolated worker workspaces',
+  'Keycloak SSO + RBAC',
+  'MCP + A2A protocols',
 ]
 
 export const heroPipeline = [

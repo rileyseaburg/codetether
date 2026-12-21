@@ -7,6 +7,7 @@ import { useTenantApi } from '@/hooks/useTenantApi'
 import { createBoard, listBoards } from '@/lib/boards/client'
 import type { TenantFetcher } from '@/lib/boards/client'
 import { useBoardRuntime } from '@/lib/boards/runtime'
+import { CopyableError } from './CopyableError'
 import type { Board } from '@/lib/boards/types'
 
 /** Browse and create tenant boards. @example <BoardsPage /> */
@@ -44,10 +45,15 @@ export default function BoardsPage() {
     if (saving || loading || isLoading) return
     const form = event.currentTarget
     const fields = new FormData(form)
-    const key = String(fields.get('key') ?? '').trim()
+    const rawKey = String(fields.get('key') ?? '').trim()
+    const key = rawKey.replace(/[-_\s]+/g, '').toUpperCase()
     const name = String(fields.get('name') ?? '').trim()
     const repo = String(fields.get('default_forgejo_repo') ?? '').trim(), workspace_id = String(fields.get('workspace_id') ?? '').trim()
     if (!key || !name) { setError('Board key and name are required.'); return }
+    if (!/^[A-Z][A-Z0-9]{1,15}$/.test(key)) {
+      setError('Board key must be 2–16 letters or digits starting with a letter (e.g. ENG).')
+      return
+    }
     setSaving(true)
     setError(null)
     try {
@@ -60,9 +66,9 @@ export default function BoardsPage() {
   }
   return <section className="space-y-6 text-gray-900 dark:text-gray-100">
     <h1 className="text-2xl font-semibold">Boards</h1>
-    {error && <p role="alert" className="rounded bg-red-100 p-3 text-red-800">{error}</p>}
+    {error && <CopyableError message={error} />}
     <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
-      <label className="text-sm">Key<input name="key" required className="block rounded border p-2 dark:bg-gray-900" /></label>
+      <label className="text-sm">Key<input name="key" required placeholder="ENG" title="2–16 letters or digits, starting with a letter (spaces/hyphens stripped automatically)" className="block rounded border p-2 dark:bg-gray-900" /><span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">2–16 chars, auto-uppercased (spaces/hyphens removed)</span></label>
       <label className="text-sm">Name<input name="name" required className="block rounded border p-2 dark:bg-gray-900" /></label>
       <label className="text-sm">Forgejo repository (optional)<input name="default_forgejo_repo" placeholder="owner/repository" className="block rounded border p-2 dark:bg-gray-900" /></label>
       <label className="text-sm">Workspace<select name="workspace_id" defaultValue="" className="block rounded border p-2 dark:bg-gray-900"><option value="">None</option>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name} ({w.path})</option>)}</select></label>

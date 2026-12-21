@@ -1,8 +1,10 @@
 'use client';
 
 import { useState, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useTenantApi } from '@/hooks/useTenantApi';
-import VoiceChatModal from './VoiceChatModal';
+
+const VoiceChatModal = dynamic(() => import('./VoiceChatModal'), { ssr: false });
 
 interface VoiceChoice { id: string; name: string; description: string }
 

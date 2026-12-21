@@ -1,6 +1,6 @@
 'use client'
 
-import type { ComponentType, SVGProps } from 'react'
+import { memo, useMemo, type ComponentType, type SVGProps } from 'react'
 import Link from 'next/link'
 import {
   Disclosure,
@@ -28,29 +28,42 @@ const primaryRoutes = [
   '/dashboard/sessions',
   '/dashboard/workers',
   '/dashboard/activity',
+  '/dashboard/admin',
 ]
 const utilityRoutes = ['/dashboard/billing', '/dashboard/settings']
 const setupRoute = '/dashboard/getting-started'
 
+const primaryRouteSet = new Set(primaryRoutes)
+const utilityRouteSet = new Set(utilityRoutes)
+
 /** Render dashboard links. @example <DashboardNavigation items={items} /> */
-export function DashboardNavigation({
+export const DashboardNavigation = memo(function DashboardNavigation({
   items,
   activeHref,
   onNavigate,
 }: DashboardNavigationProps) {
-  const primary = primaryRoutes.flatMap((href) =>
-    items.filter((item) => item.href === href),
-  )
-  const utilities = utilityRoutes.flatMap((href) =>
-    items.filter((item) => item.href === href),
-  )
-  const setup = items.find((item) => item.href === setupRoute)
-  const advanced = items.filter(
-    (item) =>
-      !primaryRoutes.includes(item.href) &&
-      !utilityRoutes.includes(item.href) &&
-      item.href !== setupRoute,
-  )
+  const { primary, utilities, setup, advanced } = useMemo(() => {
+    const byHref = new Map(items.map((item) => [item.href, item]))
+    const primaryItems = primaryRoutes
+      .map((href) => byHref.get(href))
+      .filter((item): item is NavigationItem => item !== undefined)
+    const utilityItems = utilityRoutes
+      .map((href) => byHref.get(href))
+      .filter((item): item is NavigationItem => item !== undefined)
+    const setupItem = byHref.get(setupRoute)
+    const advancedItems = items.filter(
+      (item) =>
+        !primaryRouteSet.has(item.href) &&
+        !utilityRouteSet.has(item.href) &&
+        item.href !== setupRoute,
+    )
+    return {
+      primary: primaryItems,
+      utilities: utilityItems,
+      setup: setupItem,
+      advanced: advancedItems,
+    }
+  }, [items])
   const activeAdvanced = advanced.some((item) => item.href === activeHref)
 
   function renderLink(item: NavigationItem, label = item.name) {
@@ -139,4 +152,4 @@ export function DashboardNavigation({
       </div>
     </nav>
   )
-}
+})

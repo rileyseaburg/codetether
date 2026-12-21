@@ -286,12 +286,25 @@ test('chat submits a ready draft once through the named Send button', async () =
 })
 
 test('task selection uses one native button without nested controls', () => {
-  const { TaskGrid } = require('../src/app/(dashboard)/dashboard/tasks/TaskGrid')
+  const {
+    TaskGrid,
+  } = require('../src/app/(dashboard)/dashboard/tasks/TaskGrid')
   const onToggle = jest.fn()
-  render(React.createElement(TaskGrid, {
-    tasks: [{ id: 'build-1', title: 'Compile', status: 'running', agent_type: 'build' }],
-    workspaces: [], expandedId: 'build-1', onToggle,
-  }))
+  render(
+    React.createElement(TaskGrid, {
+      tasks: [
+        {
+          id: 'build-1',
+          title: 'Compile',
+          status: 'running',
+          agent_type: 'build',
+        },
+      ],
+      workspaces: [],
+      expandedId: 'build-1',
+      onToggle,
+    }),
+  )
   const row = screen.getByRole('row', { name: /Compile/ })
   const button = within(row).getByRole('button')
   expect(button.tagName).toBe('BUTTON')
@@ -299,7 +312,10 @@ test('task selection uses one native button without nested controls', () => {
   expect(button).toHaveAttribute('aria-pressed', 'true')
   expect(row.querySelector('a, input, select, textarea')).toBeNull()
   fireEvent.click(button)
-  expect(onToggle).toHaveBeenCalledWith(expect.objectContaining({ id: 'build-1' }), button)
+  expect(onToggle).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'build-1' }),
+    button,
+  )
 })
 
 test('desktop inset matches sidebar width', () => {

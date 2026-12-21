@@ -130,6 +130,7 @@ export default function AdminPoliciesPage() {
                 headers: {
                     Authorization: `Bearer ${token}`,
                 },
+                credentials: 'omit',
             })
 
             if (response.status === 401) {
@@ -306,6 +307,7 @@ export default function AdminPoliciesPage() {
                 `${API_BASE_URL}/v1/admin/policy/roles/${encodeURIComponent(draft.name)}`,
                 {
                     method: 'PUT',
+                    credentials: 'omit',
                     headers: {
                         Authorization: `Bearer ${token}`,
                         'Content-Type': 'application/json',

@@ -8,12 +8,27 @@ const nextConfig = {
         ? (process.env.CODETETHER_DEV_DIST_DIR || '.next')
         : '.next',
     output: 'standalone',
+    poweredByHeader: false,
+    compress: true,
+    experimental: {
+        optimizePackageImports: [
+            'lucide-react',
+            '@headlessui/react',
+            'recharts',
+            'framer-motion',
+            '@livekit/components-react',
+            '@bufbuild/protobuf',
+            '@connectrpc/connect',
+            '@connectrpc/connect-web',
+        ],
+    },
     turbopack: {
         root: __dirname,
     },
     images: {
         // Enable Next.js image optimization for WebP/AVIF, lazy loading, blur placeholders
         formats: ['image/avif', 'image/webp'],
+        minimumCacheTTL: 3600,
         deviceSizes: [640, 750, 828, 1080, 1200, 1920, 2048],
         imageSizes: [16, 32, 48, 64, 96, 128, 256, 384],
         // Add any external image domains here if needed

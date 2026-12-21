@@ -15,7 +15,6 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { signOut } from 'next-auth/react'
 import clsx from 'clsx'
-import { ApiAuthSync } from '@/components/ApiAuthSync'
 import { DashboardNavigation } from '@/components/DashboardNavigation'
 import {
   useDashboardAuth,
@@ -389,6 +388,7 @@ const adminNavItem = {
   href: '/dashboard/admin',
   icon: ShieldIcon,
 }
+const adminNavigation = [...navigation, adminNavItem]
 
 function MenuIcon(props: React.ComponentPropsWithoutRef<'svg'>) {
   return (
@@ -487,8 +487,8 @@ export default function DashboardLayout({
     user?.roles?.includes('a2a-admin') ||
     user?.role === 'admin'
 
-  // Build navigation with admin item if user is admin
-  const navItems = isAdmin ? [...navigation, adminNavItem] : navigation
+  // Build navigation with admin item if user is admin (stable reference for memo)
+  const navItems = isAdmin ? adminNavigation : navigation
   const activeItem = navItems.find(
     (item) =>
       pathname === item.href ||
@@ -548,7 +548,6 @@ export default function DashboardLayout({
     <div
       className={clsx('relative h-screen overflow-hidden', darkMode && 'dark')}
     >
-      <ApiAuthSync />
       <a
         href="#dashboard-main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:rounded-lg focus:bg-white focus:px-4 focus:py-3 focus:text-gray-900 focus:shadow-lg"

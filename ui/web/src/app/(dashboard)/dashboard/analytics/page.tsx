@@ -1,6 +1,22 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import {
+    useState,
+    useEffect,
+    useCallback,
+    useMemo,
+    useRef,
+    type ReactNode,
+} from 'react'
+import {
+    ArrowDown,
+    ArrowUp,
+    ArrowUpDown,
+    ChevronLeft,
+    ChevronRight,
+    ChevronsLeft,
+    ChevronsRight,
+} from 'lucide-react'
 import {
     AreaChart,
     Area,
@@ -178,6 +194,249 @@ const chartTooltipStyle = {
     itemStyle: { color: '#e5e7eb' },
 }
 
+type SortDirection = 'ascending' | 'descending'
+
+type Column<T> = {
+    key: Extract<keyof T, string>
+    label: string
+    cell: (row: T) => ReactNode
+    /** Responsive visibility; must stay in sync with the row grid template. */
+    style?: string
+    align?: 'right' | 'center'
+    /** Order numerically instead of with natural string comparison. */
+    numeric?: boolean
+}
+
+const alignClass = { right: 'text-right', center: 'text-center' } as const
+
+function toNumber(value: unknown) {
+    const parsed = typeof value === 'number' ? value : Number(value)
+    return Number.isFinite(parsed) ? parsed : 0
+}
+
+const pageButton =
+    'inline-flex size-8 items-center justify-center rounded-md text-sm hover:bg-gray-800 focus-visible:outline-cyan-400 disabled:pointer-events-none disabled:opacity-35'
+
+// Same shape as the task grid (sticky header, sortable columns, responsive
+// grid rows, pager) in this page's dark palette. Rows are fully loaded, so
+// sorting and paging stay local and never touch the chart data.
+function PerformanceTable<T extends object>({
+    label,
+    columns,
+    rowLayout,
+    rows,
+    rowKey,
+}: {
+    /** Accessible name shared by the table and its pagination. */
+    label: string
+    columns: readonly Column<T>[]
+    /** One grid template per breakpoint; tracks must match the visible columns. */
+    rowLayout: string
+    rows: T[]
+    rowKey: (row: T) => string | number
+}) {
+    const [sort, setSort] = useState<{
+        key: Column<T>['key']
+        direction: SortDirection
+    }>()
+    const [page, setPage] = useState(1)
+    const [size, setSize] = useState(10)
+    const scroller = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (scroller.current) scroller.current.scrollTop = 0
+    }, [page, size, sort])
+    const sorted = sort
+        ? [...rows].sort((a, b) => {
+              const { key, direction } = sort
+              const numeric = columns.some(
+                  (column) => column.key === key && column.numeric,
+              )
+              const diff = numeric
+                  ? toNumber(a[key]) - toNumber(b[key])
+                  : String(a[key] ?? '').localeCompare(
+                        String(b[key] ?? ''),
+                        undefined,
+                        { numeric: true },
+                    )
+              return direction === 'ascending' ? diff : -diff
+          })
+        : rows
+    const last = Math.max(1, Math.ceil(sorted.length / size))
+    const current = Math.min(page, last)
+    const offset = (current - 1) * size
+    const visible = sorted.slice(offset, offset + size)
+    const end = Math.min(last, Math.max(5, current + 2))
+    const pages = Array.from(
+        { length: Math.min(5, end) },
+        (_, i) => Math.max(1, end - 4) + i,
+    )
+    return (
+        <>
+            <div
+                ref={scroller}
+                className="relative max-h-[max(24rem,65dvh)] overflow-auto scroll-pt-12 lg:max-h-[max(23rem,calc(100dvh-21rem))]"
+            >
+                <table
+                    aria-label={label}
+                    className="block w-full text-left text-sm text-gray-300"
+                >
+                    <thead className="sticky top-0 z-10 block bg-gray-900">
+                        <tr className={rowLayout}>
+                            {columns.map((column) => {
+                                const direction =
+                                    sort?.key === column.key ? sort.direction : undefined
+                                const Icon =
+                                    direction === 'ascending'
+                                        ? ArrowUp
+                                        : direction
+                                            ? ArrowDown
+                                            : ArrowUpDown
+                                return (
+                                    <th
+                                        key={column.key}
+                                        scope="col"
+                                        aria-sort={direction}
+                                        className={`border-b border-gray-800 px-3 py-2 first:pl-5 ${
+                                            column.align ? alignClass[column.align] : ''
+                                        } ${column.style ?? ''}`}
+                                    >
+                                        <button
+                                            type="button"
+                                            title={`Sort by ${column.label}`}
+                                            className="inline-flex items-center gap-1.5 py-1 text-xs font-medium uppercase tracking-wide text-gray-500 hover:text-cyan-300"
+                                            onClick={() =>
+                                                setSort(
+                                                    direction === 'descending'
+                                                        ? undefined
+                                                        : {
+                                                              key: column.key,
+                                                              direction:
+                                                                  direction === 'ascending'
+                                                                      ? 'descending'
+                                                                      : 'ascending',
+                                                          },
+                                                )
+                                            }
+                                        >
+                                            {column.label}
+                                            <Icon
+                                                aria-hidden
+                                                className={`size-3.5 ${
+                                                    direction ? 'text-cyan-400' : 'text-gray-600'
+                                                }`}
+                                            />
+                                        </button>
+                                    </th>
+                                )
+                            })}
+                        </tr>
+                    </thead>
+                    <tbody className="block">
+                        {visible.map((row) => (
+                            <tr
+                                key={rowKey(row)}
+                                className={`${rowLayout} border-b border-gray-800/50 transition hover:bg-gray-800/30 [&>td]:px-3 [&>td]:py-2.5 [&>td:first-child]:pl-5`}
+                            >
+                                {columns.map((column) => (
+                                    <td
+                                        key={column.key}
+                                        className={`${
+                                            column.align ? alignClass[column.align] : ''
+                                        } ${column.style ?? ''}`}
+                                    >
+                                        {column.cell(row)}
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            <nav
+                aria-label={`${label} pagination`}
+                className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-800 bg-gray-900 px-4 py-3 text-xs text-gray-400 tabular-nums"
+            >
+                <label className="flex items-center gap-2">
+                    Rows per page
+                    <select
+                        aria-label={`${label} rows per page`}
+                        value={size}
+                        onChange={(event) => {
+                            setSize(Number(event.target.value))
+                            setPage(1)
+                        }}
+                        className="rounded-md border border-gray-800 bg-gray-900 py-1 pr-7 pl-2 text-sm text-gray-200"
+                    >
+                        {[10, 25, 50, 100].map((n) => (
+                            <option key={n}>{n}</option>
+                        ))}
+                    </select>
+                </label>
+                <span aria-live="polite">
+                    {offset + 1}–{offset + visible.length} of {sorted.length}
+                </span>
+                <div className="flex max-w-full items-center gap-1">
+                    <button
+                        type="button"
+                        className={pageButton}
+                        aria-label="First page"
+                        disabled={current === 1}
+                        onClick={() => setPage(1)}
+                    >
+                        <ChevronsLeft className="size-4" />
+                    </button>
+                    <button
+                        type="button"
+                        className={pageButton}
+                        aria-label="Previous page"
+                        disabled={current === 1}
+                        onClick={() => setPage(current - 1)}
+                    >
+                        <ChevronLeft className="size-4" />
+                    </button>
+                    {pages.map((n) => (
+                        <button
+                            type="button"
+                            key={n}
+                            aria-label={`Page ${n}`}
+                            aria-current={current === n ? 'page' : undefined}
+                            className={`${pageButton} aria-[current=page]:bg-cyan-500 aria-[current=page]:font-semibold aria-[current=page]:text-white`}
+                            onClick={() => {
+                                if (current !== n) setPage(n)
+                            }}
+                        >
+                            {n}
+                        </button>
+                    ))}
+                    <button
+                        type="button"
+                        className={pageButton}
+                        aria-label="Next page"
+                        disabled={current === last}
+                        onClick={() => setPage(current + 1)}
+                    >
+                        <ChevronRight className="size-4" />
+                    </button>
+                    <button
+                        type="button"
+                        className={pageButton}
+                        aria-label="Last page"
+                        disabled={current === last}
+                        onClick={() => setPage(last)}
+                    >
+                        <ChevronsRight className="size-4" />
+                    </button>
+                </div>
+            </nav>
+        </>
+    )
+}
+
+// Mobile shows model, tasks and success rate; tokens and cost join from sm,
+// average duration from lg.
+const modelRowLayout =
+    'grid grid-cols-[minmax(0,1fr)_5rem_7rem] items-center sm:grid-cols-[minmax(0,1fr)_5rem_6rem_6rem_8rem] lg:grid-cols-[minmax(0,1fr)_5rem_6rem_6rem_7.5rem_8rem] [&>*]:min-w-0'
+
 // ─── Page ───────────────────────────────────────────────────────────────────
 
 export default function AnalyticsPage() {
@@ -352,6 +611,62 @@ export default function AnalyticsPage() {
             return { ...d, cumCost: parseFloat(running.toFixed(2)) }
         })
     }, [dailyData])
+
+    const modelColumns: readonly Column<ModelUsage>[] = [
+        {
+            key: 'model',
+            label: 'Model',
+            cell: (m) => (
+                <span className="block truncate font-medium text-white" title={m.model}>
+                    {m.model}
+                </span>
+            ),
+        },
+        { key: 'tasks', label: 'Tasks', numeric: true, align: 'right', cell: (m) => m.tasks },
+        {
+            key: 'tokens',
+            label: 'Tokens',
+            numeric: true,
+            align: 'right',
+            style: 'hidden sm:block',
+            cell: (m) => formatTokens(m.tokens),
+        },
+        {
+            key: 'cost',
+            label: 'Cost',
+            numeric: true,
+            align: 'right',
+            style: 'hidden sm:block',
+            cell: (m) => `$${m.cost.toFixed(2)}`,
+        },
+        {
+            key: 'avgDuration',
+            label: 'Avg Duration',
+            numeric: true,
+            align: 'right',
+            style: 'hidden lg:block',
+            cell: (m) => `${m.avgDuration}s`,
+        },
+        {
+            key: 'successRate',
+            label: 'Success Rate',
+            numeric: true,
+            align: 'right',
+            cell: (m) => (
+                <span
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                        m.successRate >= 0.9
+                            ? 'bg-green-500/20 text-green-400'
+                            : m.successRate >= 0.7
+                                ? 'bg-yellow-500/20 text-yellow-400'
+                                : 'bg-red-500/20 text-red-400'
+                    }`}
+                >
+                    {(m.successRate * 100).toFixed(0)}%
+                </span>
+            ),
+        },
+    ]
 
     return (
         <div className="min-h-screen bg-gray-950 text-white p-6">
@@ -593,47 +908,15 @@ export default function AnalyticsPage() {
                         </div>
 
                         {/* Model Performance Table */}
-                        <div className="rounded-2xl bg-gray-900 border border-gray-800 p-6 mb-6">
-                            <h3 className="text-sm font-semibold text-gray-300 mb-4">Model Performance</h3>
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-sm">
-                                    <thead>
-                                        <tr className="border-b border-gray-800 text-left">
-                                            <th className="pb-3 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide">Model</th>
-                                            <th className="pb-3 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide text-right">Tasks</th>
-                                            <th className="pb-3 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide text-right">Tokens</th>
-                                            <th className="pb-3 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide text-right">Cost</th>
-                                            <th className="pb-3 pr-4 text-xs font-medium text-gray-500 uppercase tracking-wide text-right">Avg Duration</th>
-                                            <th className="pb-3 text-xs font-medium text-gray-500 uppercase tracking-wide text-right">Success Rate</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-gray-800/50">
-                                        {modelUsage.map((m) => (
-                                            <tr key={m.model} className="hover:bg-gray-800/30 transition">
-                                                <td className="py-3 pr-4">
-                                                    <span className="font-medium text-white">{m.model}</span>
-                                                </td>
-                                                <td className="py-3 pr-4 text-right text-gray-300">{m.tasks}</td>
-                                                <td className="py-3 pr-4 text-right text-gray-300">{formatTokens(m.tokens)}</td>
-                                                <td className="py-3 pr-4 text-right text-gray-300">${m.cost.toFixed(2)}</td>
-                                                <td className="py-3 pr-4 text-right text-gray-300">{m.avgDuration}s</td>
-                                                <td className="py-3 text-right">
-                                                    <span
-                                                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${m.successRate >= 0.9
-                                                                ? 'bg-green-500/20 text-green-400'
-                                                                : m.successRate >= 0.7
-                                                                    ? 'bg-yellow-500/20 text-yellow-400'
-                                                                    : 'bg-red-500/20 text-red-400'
-                                                            }`}
-                                                    >
-                                                        {(m.successRate * 100).toFixed(0)}%
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
+                        <div className="mb-6 overflow-hidden rounded-2xl border border-gray-800 bg-gray-900">
+                            <h3 className="p-6 pb-4 text-sm font-semibold text-gray-300">Model Performance</h3>
+                            <PerformanceTable
+                                label="Model performance"
+                                columns={modelColumns}
+                                rowLayout={modelRowLayout}
+                                rows={modelUsage}
+                                rowKey={(m) => m.model}
+                            />
                         </div>
 
                         {/* Cost per Model Bar Chart */}

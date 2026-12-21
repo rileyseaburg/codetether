@@ -1,5 +1,27 @@
 /** @jest-environment node */
 const { watchTaskOutput } = require('../src/lib/task-output-stream')
+const { watchWorkspaceEvents } = require('../src/lib/workspace-stream')
+
+test('Project Bus uses the scoped workspace stream and stops on collapse', async () => {
+  const abort = new AbortController()
+  const data = { task_id: taskId, type: 'step_start' }
+  global.fetch.mockResolvedValueOnce(stream(event('status', data), true))
+  const received = jest.fn(() => abort.abort())
+  await watchWorkspaceEvents({
+    apiUrl: 'https://api.example/', workspaceId: 'workspace one',
+    accessToken: 'fixture', tenantId: 'tenant-one', signal: abort.signal,
+    onConnection: jest.fn(), onEvent: received,
+  })
+  expect(global.fetch).toHaveBeenCalledWith(
+    'https://api.example/v1/agent/workspaces/workspace%20one/events',
+    expect.objectContaining({
+      credentials: 'omit', signal: abort.signal,
+      headers: { Authorization: 'Bearer fixture', 'X-Tenant-ID': 'tenant-one', Accept: 'text/event-stream' },
+    }),
+  )
+  expect(received).toHaveBeenCalledWith('status', JSON.stringify(data))
+  expect(global.fetch).toHaveBeenCalledTimes(1)
+})
 
 const taskId = 'task/one'
 const replay = (outputs = [], has_more = false, next_cursor = outputs.at(-1)?.cursor ?? 0) =>

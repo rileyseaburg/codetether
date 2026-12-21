@@ -1,7 +1,12 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useTenantApi } from '@/hooks/useTenantApi';
+
+const VoiceSelector = dynamic(() => import('./VoiceSelector'), { ssr: false });
+const VoiceChatModal = dynamic(() => import('./VoiceChatModal'), { ssr: false });
+const PlaybackControls = dynamic(() => import('./PlaybackControls'), { ssr: false });
 
 // SVG Icon
 const MicIcon = ({ className }: { className?: string }) => (
@@ -172,7 +177,3 @@ export default function VoiceChatButton({
     </>
   );
 }
-
-import VoiceSelector from './VoiceSelector';
-import VoiceChatModal from './VoiceChatModal';
-import PlaybackControls from './PlaybackControls';
