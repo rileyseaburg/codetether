@@ -19,6 +19,17 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         _mainWindow = new MainWindow();
+#if DEBUG
+        _mainWindow.Title += " (Debug)";
+        Controller.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(Controller.IsRefreshing) && !Controller.IsRefreshing)
+            {
+                var state = string.IsNullOrWhiteSpace(Controller.ErrorMessage) ? "refreshed" : "refresh error";
+                _mainWindow.Title = $"A2A Monitor (Debug) - {Controller.Tasks.Count} tasks, {state}";
+            }
+        };
+#endif
         _mainWindow.Activate();
     }
 }

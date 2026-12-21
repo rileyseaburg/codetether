@@ -539,7 +539,8 @@ struct MessageBubble: View {
 
 struct TaskCard: View {
     let task: AgentTask
-    var onStart: (() -> Void)?
+    let project: String
+    let inspect: () -> Void
     var onCancel: (() -> Void)?
     
     var statusColor: Color {
@@ -548,7 +549,7 @@ struct TaskCard: View {
         case .working: return Color.liquidGlass.info
         case .completed: return Color.liquidGlass.success
         case .failed: return Color.liquidGlass.error
-        case .cancelled: return .gray
+        case .cancelled, .unknown: return .gray
         }
     }
     
@@ -599,14 +600,15 @@ struct TaskCard: View {
                 }
                 
                 // Actions
-                if task.status == .pending {
-                    HStack(spacing: 12) {
-                        if let onStart = onStart {
-                            GlassButton("Start", icon: "play.fill", style: .primary, action: onStart)
-                        }
-                        if let onCancel = onCancel {
-                            GlassButton("Cancel", icon: "xmark", style: .secondary, action: onCancel)
-                        }
+                Text(project).font(.caption).lineLimit(1)
+                HStack {
+                    Button(action: inspect) {
+                        Label(task.nextStep, systemImage: "arrow.right.circle")
+                    }
+                    .accessibilityIdentifier("tasks.response.\(task.id)")
+                    Spacer()
+                    if let onCancel {
+                        Button("Cancel", role: .destructive, action: onCancel)
                     }
                 }
             }

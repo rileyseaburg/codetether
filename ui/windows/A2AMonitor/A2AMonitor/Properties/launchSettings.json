@@ -1,0 +1,9 @@
+{
+  "profiles": {
+    "A2AMonitor (Unpackaged)": {
+      "commandName": "Project",
+      "nativeDebugging": false,
+      "hotReloadEnabled": true
+    }
+  }
+}

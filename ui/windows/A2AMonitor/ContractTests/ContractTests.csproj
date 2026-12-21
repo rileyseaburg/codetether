@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../A2AMonitor/Models/*.cs" />
+    <Compile Include="../A2AMonitor/Services/AuthService.cs;../A2AMonitor/Services/A2AClient*.cs;../A2AMonitor/Services/Session*.cs" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.0" />
+    <None Include="../../../task-activity.json" Link="task-activity.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

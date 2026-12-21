@@ -491,7 +491,7 @@ struct TaskRow: View {
         case .working: return Color.liquidGlass.info
         case .completed: return Color.liquidGlass.success
         case .failed: return Color.liquidGlass.error
-        case .cancelled: return .gray
+        case .cancelled, .unknown: return .gray
         }
     }
 

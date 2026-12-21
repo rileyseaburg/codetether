@@ -30,7 +30,7 @@ class AuthService: NSObject, ObservableObject {
 
     // MARK: - OIDC Configuration (Quantum Forge Keycloak)
 
-    private static let keycloakBaseURL = "https://auth.quantum-forge.io/realms/quantum-forge/protocol/openid-connect"
+    private static let keycloakBaseURL = "\(ServerEndpoint.keycloakIssuerURL)/protocol/openid-connect"
     private static let oidcClientID = "codetether-ios"
     private static let oidcCallbackScheme = "run.codetether.ios"
     private static let oidcCallbackPath = "/auth/callback"
@@ -118,8 +118,8 @@ class AuthService: NSObject, ObservableObject {
 
     // MARK: - Init
 
-    init(baseURL: String = "https://api.codetether.run") {
-        self.baseURL = URL(string: baseURL) ?? URL(string: "https://api.codetether.run")!
+    init(baseURL: String = ServerEndpoint.recommended.url) {
+        self.baseURL = URL(string: baseURL) ?? URL(string: ServerEndpoint.recommended.url)!
 
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil

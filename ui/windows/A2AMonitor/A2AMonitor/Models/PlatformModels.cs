@@ -54,6 +54,9 @@ public sealed class AgentWorker
 
 public sealed record WorkerModelOption(string Id, string Name, string ProviderName)
 {
+    public bool IsDefault { get; init; }
+    public string Display => IsDefault ? $"Default · {Id}" : Id;
+
     public static IReadOnlyList<WorkerModelOption> Parse(IEnumerable<JsonElement> raw)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -93,8 +96,37 @@ public sealed record WorkerModelOption(string Id, string Name, string ProviderNa
         return list;
     }
 
-    public static string? PreferredId(IReadOnlyList<WorkerModelOption> options)
-        => options.FirstOrDefault()?.Id;
+}
+
+// The server owns account membership and provider routing. Only the catalog's
+// declared default represents a default choice.
+public sealed record AccountModels(IReadOnlyList<WorkerModelOption> Options)
+{
+    public static AccountModels Empty { get; } = new([]);
+    public WorkerModelOption? Default => Options.FirstOrDefault(m => m.IsDefault);
+
+    public static AccountModels Parse(JsonElement data, string? tenantId)
+    {
+        bool InScope(JsonElement item) => item.ValueKind != JsonValueKind.Object ||
+            !item.TryGetProperty("tenant_id", out var tenant) || tenant.ValueKind == JsonValueKind.Null ||
+            (tenant.ValueKind == JsonValueKind.String && tenant.GetString() == tenantId);
+        if (data.ValueKind != JsonValueKind.Object || !InScope(data) ||
+            !data.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Invalid model catalog for this account.");
+        var preferred = data.TryGetProperty("default", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+        return new(WorkerModelOption.Parse(models.EnumerateArray().Where(InScope))
+            .Select(m => m with { IsDefault = m.Id == preferred })
+            .OrderByDescending(m => m.IsDefault).ToList());
+    }
+
+    public string Resolve(string? choice)
+    {
+        var model = choice == null ? Default : Options.FirstOrDefault(m => m.Id == choice);
+        return model?.Id ?? throw new InvalidDataException(Options.Count == 0
+            ? "No account models available. Refresh the model list."
+            : "Choose an available account model before sending.");
+    }
 }
 
 public sealed class Codebase
@@ -117,6 +149,15 @@ public sealed class Codebase
 
 public sealed class AgentTask
 {
+    [JsonPropertyName("target_agent_name")]
+    public string? AgentName { get; set; }
+
+    [JsonPropertyName("agent_type")]
+    public string? AgentType { get; set; }
+
+    [JsonPropertyName("worker_id")]
+    public string? WorkerId { get; set; }
+
     [JsonPropertyName("id")]
     public string Id { get; set; } = string.Empty;
 
@@ -133,7 +174,16 @@ public sealed class AgentTask
     public string Status { get; set; } = "pending";
 
     [JsonPropertyName("priority")]
-    public string? Priority { get; set; }
+    public JsonElement? Priority { get; set; }
+
+    [JsonIgnore]
+    public string PriorityDisplay => Priority switch
+    {
+        null => "normal",
+        { ValueKind: JsonValueKind.String } e => e.GetString() ?? "normal",
+        { ValueKind: JsonValueKind.Number } e => e.GetRawText(),
+        _ => "normal"
+    };
 
     [JsonPropertyName("codebase_id")]
     public string? CodebaseId { get; set; }
@@ -181,9 +231,8 @@ public sealed class AgentTask
             : null;
 
     [JsonIgnore]
-    public bool IsRunning => Status.Equals("pending", StringComparison.OrdinalIgnoreCase)
-                          || Status.Equals("working", StringComparison.OrdinalIgnoreCase)
-                          || Status.Equals("running", StringComparison.OrdinalIgnoreCase);
+    public bool IsRunning => Status?.ToLowerInvariant() is "pending" or "queued" or "running" or "working"
+        or "accepted" or "submitted" or "executing" or "claimed";
 
     [JsonIgnore]
     public string EffectiveWorkspaceId => WorkspaceId ?? CodebaseId ?? string.Empty;
@@ -239,6 +288,9 @@ public sealed class MonitorMessage
 
 public sealed class UserSession
 {
+    [JsonPropertyName("tenant_id")]
+    public string? TenantId { get; set; }
+
     [JsonPropertyName("user_id")]
     public string UserId { get; set; } = string.Empty;
 
@@ -270,6 +322,7 @@ public sealed class WorkSession
     public string WorkspaceName { get; set; } = string.Empty;
     public string WorkspacePath { get; set; } = string.Empty;
     public string? Model { get; set; }
+    public string? ModelOverride { get; set; }
     public string Title { get; set; } = string.Empty;
     public string? RemoteSessionId { get; set; }
     public string? ExternalContextId { get; set; }

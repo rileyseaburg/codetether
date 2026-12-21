@@ -1,0 +1,8 @@
+/.vs/
+/A2AMonitor/bin/
+/A2AMonitor/obj/
+/ContractTests/bin/
+/ContractTests/obj/
+/A2AMonitor/*.csproj.user
+/publish/
+!/A2AMonitor/app.manifest

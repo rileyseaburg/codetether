@@ -22,7 +22,11 @@ public sealed partial class AuthService : ObservableObject
 
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
-    private readonly string _tokenStorePath;
+    private readonly ISessionStore _store;
+    internal object Session { get; private set; } = new();
+    public event Action? SessionExpired;
+    public bool HelloRequired { get; private set; }
+    private sealed class SessionRejectedException(string message) : UnauthorizedAccessException(message);
     private readonly string _dpopKeyPath;
     private ECDsa? _dpopKey;
 
@@ -53,21 +57,116 @@ public sealed partial class AuthService : ObservableObject
 
     public string? AuthorizationHeader => string.IsNullOrEmpty(_accessToken) ? null : $"Bearer {_accessToken}";
 
-    public AuthService()
+    // Local partition only. The server derives tenant authorization from the bearer token.
+    public string? TenantId => _accessToken == null ? CurrentUser?.TenantId :
+        ParseUserFromJwt(_accessToken)?.TenantId ?? CurrentUser?.TenantId;
+
+    public AuthService() : this(new HttpClient(new SocketsHttpHandler
     {
-        var handler = new SocketsHttpHandler
-        {
-            UseCookies = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-        };
-        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    }) { Timeout = TimeSpan.FromSeconds(30) }, null) { }
+
+    internal AuthService(HttpClient http, ISessionStore? store)
+    {
+        _http = http;
 
         var appData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "A2AMonitor");
-        Directory.CreateDirectory(appData);
-        _tokenStorePath = Path.Combine(appData, "auth.dpapi");
+        if (store == null) Directory.CreateDirectory(appData);
+        _store = store ?? new SessionStore(Path.Combine(appData, "auth.dpapi"));
         _dpopKeyPath = Path.Combine(appData, "dpop.dpapi");
+    }
+
+    /// <summary>
+    /// Sign in through the main CodeTether marketing UI (https://codetether.run/login),
+    /// which resolves tenant subdomains and hands back the session via localhost POST.
+    /// </summary>
+    public async Task SignInWithCodeTetherWebAsync(string webOrigin = "https://codetether.run", CancellationToken ct = default)
+    {
+        IsLoading = true;
+        ErrorMessage = null;
+        try
+        {
+            var state = RandomBase64Url(24);
+            var port = GetAvailableLoopbackPort();
+            var redirectUri = $"http://127.0.0.1:{port}/auth/callback";
+
+            using var listener = new HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/auth/");
+            listener.Start();
+
+            var loginUrl = $"{webOrigin.TrimEnd('/')}/login"
+                + $"?native_redirect={Uri.EscapeDataString(redirectUri)}"
+                + $"&state={Uri.EscapeDataString(state)}";
+
+            Process.Start(new ProcessStartInfo(loginUrl) { UseShellExecute = true });
+
+            var context = await listener.GetContextAsync().WaitAsync(TimeSpan.FromMinutes(3), ct);
+            Dictionary<string, string> fields = new(StringComparer.OrdinalIgnoreCase);
+
+            if (context.Request.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
+            {
+                using var reader = new StreamReader(context.Request.InputStream, context.Request.ContentEncoding);
+                var body = await reader.ReadToEndAsync(ct);
+                foreach (var pair in body.Split('&', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var idx = pair.IndexOf('=');
+                    if (idx <= 0) continue;
+                    var k = Uri.UnescapeDataString(pair[..idx].Replace('+', ' '));
+                    var v = Uri.UnescapeDataString(pair[(idx + 1)..].Replace('+', ' '));
+                    fields[k] = v;
+                }
+            }
+            else
+            {
+                foreach (string? key in context.Request.QueryString.AllKeys)
+                {
+                    if (!string.IsNullOrEmpty(key))
+                        fields[key] = context.Request.QueryString[key] ?? string.Empty;
+                }
+            }
+
+            var html = "<!doctype html><html><body style='font-family:Segoe UI,sans-serif;background:#0a0a0f;color:#f5f5f7;padding:40px'>"
+                     + "<h2>Signed in to A2A Monitor</h2><p>You can close this tab and return to A2A Monitor.</p></body></html>";
+            var htmlBytes = Encoding.UTF8.GetBytes(html);
+            context.Response.ContentType = "text/html; charset=utf-8";
+            context.Response.ContentLength64 = htmlBytes.Length;
+            await context.Response.OutputStream.WriteAsync(htmlBytes, ct);
+            context.Response.Close();
+
+            if (!fields.TryGetValue("state", out var returnedState) || returnedState != state)
+                throw new InvalidOperationException("Login handoff state mismatch.");
+            if (!fields.TryGetValue("access_token", out var token) || string.IsNullOrWhiteSpace(token))
+                throw new InvalidOperationException("No access token returned by codetether.run.");
+
+            _accessToken = token;
+            _refreshToken = fields.TryGetValue("refresh_token", out var rt) && !string.IsNullOrWhiteSpace(rt) ? rt : null;
+            if (fields.TryGetValue("api_url", out var apiUrl) && !string.IsNullOrWhiteSpace(apiUrl))
+                BaseUrl = apiUrl;
+
+            _authMode = "server";
+            _tokenExpiresAt = DateTimeOffset.UtcNow.AddMinutes(30);
+            CurrentUser = ParseUserFromJwt(token) ?? new UserSession
+            {
+                Email = fields.GetValueOrDefault("email", ""),
+                Name = fields.GetValueOrDefault("name", "CodeTether User")
+            };
+
+            SaveProtectedState();
+            IsGuestMode = false;
+            IsAuthenticated = true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            throw;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
     }
 
     /// <summary>
@@ -197,49 +296,62 @@ public sealed partial class AuthService : ObservableObject
 
     public void EnableGuestMode()
     {
+        Session = new();
+        _accessToken = _refreshToken = null;
         IsGuestMode = true;
         CurrentUser = null;
         IsAuthenticated = true;
     }
 
-    public async Task RestoreSessionAsync(CancellationToken ct = default)
+    public async Task RestoreSessionAsync(Func<Task<bool>>? verifyHello = null)
     {
-        if (!File.Exists(_tokenStorePath)) return;
+        PersistedAuth? saved;
         try
         {
-            var encrypted = await File.ReadAllBytesAsync(_tokenStorePath, ct);
-            var plaintext = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
-            var saved = JsonSerializer.Deserialize<PersistedAuth>(plaintext);
-            if (saved is null || string.IsNullOrEmpty(saved.AccessToken)) return;
-
-            _accessToken = saved.AccessToken;
-            _refreshToken = saved.RefreshToken;
-            _authMode = saved.AuthMode ?? "server";
-            _tokenExpiresAt = saved.ExpiresAt;
-            CurrentUser = saved.User ?? ParseUserFromJwt(saved.AccessToken);
-            IsAuthenticated = true;
-
-            // Background refresh — never wipe tokens on transient offline errors
-            _ = Task.Run(async () =>
-            {
-                try { await RefreshAccessTokenAsync(CancellationToken.None); }
-                catch (UnauthorizedAccessException) { await LogoutAsync(); }
-                catch { /* Keep cached credentials when offline */ }
-            });
+            var plaintext = _store.Read();
+            if (plaintext == null) return;
+            saved = JsonSerializer.Deserialize<PersistedAuth>(plaintext);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or CryptographicException or JsonException or UnauthorizedAccessException)
         {
-            // Corrupted DPAPI blob — ignore and show sign-in screen
+            return;
         }
+        if (saved == null || string.IsNullOrWhiteSpace(saved.AccessToken)) return;
+        HelloRequired = saved.HelloRequired;
+        if (HelloRequired && (verifyHello == null || !await verifyHello())) return;
+        if (saved.BaseUrl != null) BaseUrl = saved.BaseUrl;
+        _accessToken = saved.AccessToken;
+        _refreshToken = saved.RefreshToken;
+        _authMode = saved.AuthMode ?? "server";
+        _tokenExpiresAt = saved.ExpiresAt;
+        CurrentUser = saved.User ?? ParseUserFromJwt(saved.AccessToken);
+        IsAuthenticated = true;
     }
 
-    public async Task RefreshAccessTokenAsync(CancellationToken ct = default)
+    public async Task SetHelloAsync(bool enabled, Func<Task<bool>> verify)
     {
-        if (string.IsNullOrEmpty(_refreshToken)) return;
+        var session = Session;
+        if (!IsAuthenticated || IsGuestMode || !await verify()) return;
+        await _refreshLock.WaitAsync();
+        try
+        {
+            if (session != Session || !IsAuthenticated) return;
+            SaveProtectedState(enabled);
+            HelloRequired = enabled;
+        }
+        finally { _refreshLock.Release(); }
+    }
 
+    internal async Task<string> RecoverAsync(object session, string rejected, bool retry, CancellationToken ct)
+    {
         await _refreshLock.WaitAsync(ct);
         try
         {
+            if (session != Session || !IsAuthenticated || IsGuestMode)
+                throw new OperationCanceledException("The session changed.");
+            if (AuthorizationHeader is { } current && current != rejected) return current;
+            if (!retry || string.IsNullOrWhiteSpace(_refreshToken))
+                throw new SessionRejectedException("Please sign in again.");
             if (_authMode == "oidc")
             {
                 await ExchangeOidcTokenAsync(new Dictionary<string, string>
@@ -256,21 +368,33 @@ public sealed partial class AuthService : ObservableObject
                     Encoding.UTF8,
                     "application/json");
                 using var resp = await _http.PostAsync($"{_baseUrl}/v1/auth/refresh", content, ct);
-                if (resp.StatusCode == HttpStatusCode.Unauthorized)
-                    throw new UnauthorizedAccessException("Session expired.");
+                if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.BadRequest)
+                    throw new SessionRejectedException("Session expired.");
                 resp.EnsureSuccessStatusCode();
 
                 using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
                 var root = doc.RootElement;
-                _accessToken = root.GetProperty("access_token").GetString();
-                _refreshToken = root.GetProperty("refresh_token").GetString();
+                if (!root.TryGetProperty("access_token", out var token) || string.IsNullOrWhiteSpace(token.GetString()))
+                    throw new SessionRejectedException("Please sign in again.");
+                _accessToken = token.GetString();
+                if (root.TryGetProperty("refresh_token", out var rt) && !string.IsNullOrWhiteSpace(rt.GetString()))
+                    _refreshToken = rt.GetString();
                 if (root.TryGetProperty("expires_at", out var exp) && DateTimeOffset.TryParse(exp.GetString(), out var dt))
                     _tokenExpiresAt = dt;
                 if (root.TryGetProperty("session", out var sess))
                     CurrentUser = JsonSerializer.Deserialize<UserSession>(sess.GetRawText());
             }
 
+            if (string.IsNullOrWhiteSpace(_accessToken))
+                throw new SessionRejectedException("Please sign in again.");
             SaveProtectedState();
+            return AuthorizationHeader!;
+        }
+        catch (SessionRejectedException)
+        {
+            ClearSession();
+            SessionExpired?.Invoke();
+            throw;
         }
         finally
         {
@@ -280,28 +404,50 @@ public sealed partial class AuthService : ObservableObject
 
     public async Task LogoutAsync()
     {
+        await _refreshLock.WaitAsync();
+        string? revoke;
         try
         {
-            if (_authMode == "oidc" && !string.IsNullOrEmpty(_refreshToken))
+            revoke = _authMode == "oidc" ? _refreshToken : null;
+            ClearSession();
+        }
+        finally { _refreshLock.Release(); }
+        try
+        {
+            if (!string.IsNullOrEmpty(revoke))
             {
                 using var form = new FormUrlEncodedContent(new Dictionary<string, string>
                 {
                     ["client_id"] = OidcClientId,
-                    ["refresh_token"] = _refreshToken
+                    ["refresh_token"] = revoke
                 });
                 await _http.PostAsync($"{KeycloakBaseUrl}/logout", form);
             }
         }
         catch { /* Best-effort remote revoke */ }
+    }
 
+    private void ClearSession()
+    {
+        Session = new();
+        if (IsGuestMode)
+        {
+            IsGuestMode = false;
+            IsAuthenticated = false;
+            return;
+        }
+        HelloRequired = false;
         _accessToken = null;
         _refreshToken = null;
         _tokenExpiresAt = null;
         CurrentUser = null;
         IsGuestMode = false;
         IsAuthenticated = false;
-        if (File.Exists(_tokenStorePath))
-            File.Delete(_tokenStorePath);
+        try { _store.Write(null); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = "Windows could not remove the saved session.";
+        }
     }
 
     private async Task ExchangeOidcTokenAsync(Dictionary<string, string> form, CancellationToken ct)
@@ -332,8 +478,8 @@ public sealed partial class AuthService : ObservableObject
             if (resp.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
             {
                 var detail = ExtractOidcError(body);
-                if (body.Contains("invalid_grant", StringComparison.OrdinalIgnoreCase))
-                    throw new UnauthorizedAccessException($"Session expired ({detail}). Please sign in again.");
+                if (resp.StatusCode == HttpStatusCode.Unauthorized || body.Contains("invalid_grant", StringComparison.OrdinalIgnoreCase))
+                    throw new SessionRejectedException("Session expired. Please sign in again.");
                 throw new InvalidOperationException($"Keycloak rejected token exchange (HTTP {(int)resp.StatusCode}): {detail}");
             }
             resp.EnsureSuccessStatusCode();
@@ -353,6 +499,7 @@ public sealed partial class AuthService : ObservableObject
 
     private ECDsa LoadOrCreateDpopKey()
     {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         if (_dpopKey is not null) return _dpopKey;
         var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         if (File.Exists(_dpopKeyPath))
@@ -423,12 +570,11 @@ public sealed partial class AuthService : ObservableObject
         catch { return body.Length > 160 ? body[..160] : body; }
     }
 
-    private void SaveProtectedState()
+    private void SaveProtectedState(bool? hello = null)
     {
-        var state = new PersistedAuth(_accessToken, _refreshToken, _authMode, _tokenExpiresAt, CurrentUser);
-        var plaintext = JsonSerializer.SerializeToUtf8Bytes(state);
-        var encrypted = ProtectedData.Protect(plaintext, null, DataProtectionScope.CurrentUser);
-        File.WriteAllBytes(_tokenStorePath, encrypted);
+        var state = new PersistedAuth(_accessToken, _refreshToken, _authMode, _tokenExpiresAt,
+            CurrentUser, BaseUrl, hello ?? HelloRequired);
+        _store.Write(JsonSerializer.SerializeToUtf8Bytes(state));
     }
 
     private static UserSession? ParseUserFromJwt(string jwt)
@@ -452,6 +598,8 @@ public sealed partial class AuthService : ObservableObject
             return new UserSession
             {
                 UserId = sub,
+                TenantId = root.TryGetProperty("tenant_id", out var tenant) && tenant.ValueKind == JsonValueKind.String
+                    ? tenant.GetString() : null,
                 Email = string.IsNullOrWhiteSpace(email) ? $"{sub}@quantum-forge.io" : email,
                 Username = string.IsNullOrWhiteSpace(username) ? sub : username,
                 Name = string.IsNullOrWhiteSpace(name) ? sub : name,
@@ -476,5 +624,7 @@ public sealed partial class AuthService : ObservableObject
         string? RefreshToken,
         string? AuthMode,
         DateTimeOffset? ExpiresAt,
-        UserSession? User);
+        UserSession? User,
+        string? BaseUrl = null,
+        bool HelloRequired = false);
 }

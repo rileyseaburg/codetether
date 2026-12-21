@@ -1,0 +1,81 @@
+<UserControl
+    x:Class="A2AMonitor.TaskDetails"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Padding="16,12,16,16" Background="#101018" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+            <StackPanel VerticalAlignment="Center" Spacing="3" Margin="0,0,10,0">
+                <TextBlock x:Name="Heading" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" IsTextSelectionEnabled="True" />
+                <TextBlock x:Name="Identity" FontSize="11" Foreground="#ACACBF" IsTextSelectionEnabled="True"
+                           TextTrimming="CharacterEllipsis" />
+                <StackPanel x:Name="BusPanel" Visibility="Collapsed" Spacing="3" Margin="0,6,0,0">
+                    <TextBlock x:Name="BusHeading" FontSize="12" Foreground="{StaticResource AccentCyanBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="BusActivity" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </StackPanel>
+            <Button Grid.Column="1" x:Name="Refresh" Content="Refresh" Click="OnRefresh" />
+            <Button Grid.Column="2" x:Name="Requeue" Content="Requeue" Click="OnAction" Visibility="Collapsed" />
+            <Button Grid.Column="3" x:Name="Cancel" Content="Cancel task" Foreground="#FDA4AF" Click="OnAction" Visibility="Collapsed" />
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <SelectorBar x:Name="Tabs" SelectionChanged="OnTab">
+                <SelectorBarItem x:Name="ReplayTab" Text="Session replay" IsSelected="True" />
+                <SelectorBarItem x:Name="ActionsTab" Text="Sub-actions" />
+                <SelectorBarItem x:Name="ChatTab" Text="Chat" />
+            </SelectorBar>
+            <Button Grid.Column="1" x:Name="LoadMore" Content="Load more" Click="OnLoadMore" Visibility="Collapsed" />
+        </Grid>
+        <StackPanel Grid.Row="2" Spacing="6">
+            <ProgressBar x:Name="Loading" IsIndeterminate="True" Visibility="Collapsed" />
+            <TextBlock x:Name="Notice" Foreground="#F9BF77" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
+                       AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="Feedback" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap"
+                       Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+        <Border Grid.Row="3" Background="{StaticResource ObsidianCanvasBrush}" CornerRadius="8" BorderThickness="1"
+                BorderBrush="{StaticResource ObsidianBorderBrush}">
+            <Grid Height="236">
+                <ListView x:Name="Timeline" Padding="6" SelectionMode="None" HorizontalContentAlignment="Stretch"
+                          AutomationProperties.Name="Task timeline">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="2" />
+                            <Setter Property="MinHeight" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Border Loaded="OnEntryLoaded" Padding="12,9" CornerRadius="9" Margin="2">
+                                <StackPanel Spacing="4">
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" Foreground="#8DE6ED" FontSize="12"
+                                                   MaxWidth="420" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Time}" FontSize="11" Foreground="#B2BBC9" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Body}" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="14" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <TextBlock x:Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#ACACBF" />
+            </Grid>
+        </Border>
+        <Grid Grid.Row="4" x:Name="Playback" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+            <Button x:Name="Play" Content="Play" Click="OnPlay" MinWidth="72" />
+            <Slider x:Name="Position" Grid.Column="1" Minimum="1" Maximum="1" StepFrequency="1"
+                    ValueChanged="OnSeek" AutomationProperties.Name="Replay event" />
+            <TextBlock Grid.Column="2" x:Name="Progress" VerticalAlignment="Center" Foreground="#B8B8CA" />
+            <Button Grid.Column="3" Content="Latest" Click="OnLatest" />
+        </Grid>
+        <Grid Grid.Row="4" x:Name="Composer" Visibility="Collapsed" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+            <ComboBox x:Name="ReplyModel" PlaceholderText="Choose account model" DisplayMemberPath="Display"
+                      Width="235" VerticalAlignment="Bottom" AutomationProperties.Name="Reply model" />
+            <TextBox Grid.Column="1" x:Name="Draft" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="90"
+                     PlaceholderText="Message this session…" AutomationProperties.Name="Follow-up message" />
+            <Button Grid.Column="2" x:Name="Send" Content="Send" Style="{StaticResource AccentButtonStyle}"
+                    MinWidth="88" VerticalAlignment="Bottom" Click="OnSend" />
+        </Grid>
+    </Grid>
+</UserControl>

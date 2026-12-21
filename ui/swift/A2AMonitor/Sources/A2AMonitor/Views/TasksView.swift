@@ -12,41 +12,29 @@ struct TasksView: View {
     @State private var taskToCancel: AgentTask?
     @State private var taskToInspect: AgentTask?
     
-    // Computed properties to help the type checker
-    private var pendingCount: Int { viewModel.tasks.filter { $0.status == .pending }.count }
-    private var workingCount: Int { viewModel.tasks.filter { $0.status == .working }.count }
-    private var completedCount: Int { viewModel.tasks.filter { $0.status == .completed }.count }
+    @State private var search = ""
+
+    private func project(_ task: AgentTask) -> String {
+        guard let id = task.codebaseId else { return "No workspace" }
+        return viewModel.codebases.first { $0.id == id }?.name ?? id
+    }
+
+    private var matches: [AgentTask] {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return viewModel.filteredTasks.filter { task in
+            term.isEmpty || [task.title, task.id, project(task), task.codebaseId ?? "", task.description]
+                .contains { $0.localizedCaseInsensitiveContains(term) }
+        }
+    }
     
     var body: some View {
         VStack(spacing: 0) {
             // Top bar with filters
             VStack(spacing: 12) {
                 HStack {
-                    Text("Task Queue")
+                    Text("\(matches.count) of \(viewModel.tasks.count) tasks")
                         .font(.headline)
                         .foregroundColor(Color.liquidGlass.textPrimary)
-                    
-                    Spacer()
-                    
-                    // Stats badges
-                    statsBadges
-                }
-                
-                HStack(spacing: 12) {
-                    // Filters
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            FilterChip(title: "All", isSelected: viewModel.taskFilter == nil) {
-                                viewModel.taskFilter = nil
-                            }
-                            
-                            ForEach(TaskStatus.allCases, id: \.self) { status in
-                                FilterChip(title: status.rawValue.capitalized, isSelected: viewModel.taskFilter == status) {
-                                    viewModel.taskFilter = status
-                                }
-                            }
-                        }
-                    }
                     
                     Spacer()
                     
@@ -55,6 +43,20 @@ struct TasksView: View {
                     }
                     .accessibilityIdentifier("tasks.create")
                 }
+                
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        FilterChip(title: "All", isSelected: viewModel.taskFilter == nil) {
+                            viewModel.taskFilter = nil
+                        }
+                        ForEach(TaskStatus.allCases, id: \.self) { status in
+                            let count = viewModel.tasks.filter { $0.status == status }.count
+                            FilterChip(title: "\(status.rawValue.capitalized) · \(count)", isSelected: viewModel.taskFilter == status) {
+                                viewModel.taskFilter = status
+                            }
+                        }
+                    }
+                }
             }
             .padding()
             .background(.ultraThinMaterial)
@@ -62,19 +64,30 @@ struct TasksView: View {
             // Tasks list
             ScrollView {
                 LazyVStack(spacing: 16) {
-                    if viewModel.filteredTasks.isEmpty {
+                    if viewModel.taskLoadFailed {
+                        Text("Couldn’t refresh tasks. Pull to retry or use Refresh.")
+                            .foregroundStyle(.orange)
+                    }
+                    if viewModel.isLoading && viewModel.tasks.isEmpty {
+                        ProgressView("Loading tasks…")
+                    } else if matches.isEmpty && !viewModel.tasks.isEmpty {
+                        EmptyStateView(
+                            icon: "magnifyingglass", title: "No matching tasks",
+                            message: "Try a different workspace, title or status.",
+                            action: { search = ""; viewModel.taskFilter = nil },
+                            actionTitle: "Clear filters"
+                        )
+                    } else if viewModel.tasks.isEmpty && !viewModel.taskLoadFailed {
                         EmptyStateView(
                             icon: "checklist",
-                            title: viewModel.taskFilter == nil ? "No Tasks in Queue" : "No \(viewModel.taskFilter?.rawValue.capitalized ?? "") Tasks",
-                            message: viewModel.taskFilter == nil
-                                ? "Tasks let you describe work for AI agents to complete. Create a task with a title and description, then an agent will pick it up and start working."
-                                : "There are no tasks with this status. Try selecting a different filter or create a new task.",
+                            title: "No tasks yet",
+                            message: "Choose a workspace and describe the work for an agent.",
                             action: { showingCreateSheet = true },
                             actionTitle: "Create New Task"
                         )
                         .padding(.top, 60)
                     } else {
-                        ForEach(viewModel.filteredTasks) { task in
+                        ForEach(matches) { task in
                             taskCard(for: task)
                         }
                     }
@@ -87,6 +100,7 @@ struct TasksView: View {
         }
         .background(Color.clear)
         .navigationTitle("Tasks")
+        .searchable(text: $search, prompt: "Search tasks, IDs or workspaces")
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -95,6 +109,7 @@ struct TasksView: View {
                     }
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .accessibilityLabel("Refresh tasks")
                 }
             }
         }
@@ -156,53 +171,19 @@ struct TasksView: View {
     
     // MARK: - Subviews
     
-    private var statsBadges: some View {
-        HStack(spacing: 8) {
-            GlassBadge(
-                text: "\(pendingCount) pending",
-                color: Color.liquidGlass.warning
-            )
-            GlassBadge(
-                text: "\(workingCount) working",
-                color: Color.liquidGlass.info
-            )
-            GlassBadge(
-                text: "\(completedCount) completed",
-                color: Color.liquidGlass.success
-            )
-        }
-    }
-    
     @ViewBuilder
     private func taskCard(for task: AgentTask) -> some View {
-        let canStart = task.status == .pending
         let canCancel = task.status == .pending || task.status == .working
         
-        VStack(alignment: .leading, spacing: 8) {
         TaskCard(
             task: task,
-            onStart: canStart ? { startTask(task) } : nil,
+            project: project(task),
+            inspect: { taskToInspect = task },
             onCancel: canCancel ? { confirmCancelTask(task) } : nil
         )
         .accessibilityIdentifier("tasks.card.\(task.id)")
-        Button {
-            taskToInspect = task
-        } label: {
-            Label("View response · \(task.id)", systemImage: "text.bubble")
-                .font(.caption)
-        }
-        .accessibilityIdentifier("tasks.response.\(task.id)")
-        }
         .contextMenu {
-            if canStart {
-                Button {
-                    startTask(task)
-                } label: {
-                    Label("Start Task", systemImage: "play.fill")
-                }
-            }
-            
-            if task.status != .completed && task.status != .cancelled {
+            if canCancel {
                 Button(role: .destructive) {
                     confirmCancelTask(task)
                 } label: {
@@ -215,19 +196,6 @@ struct TasksView: View {
             } label: {
                 Label("Copy ID", systemImage: "doc.on.doc")
             }
-        }
-    }
-    
-    private func startTask(_ task: AgentTask) {
-        Task {
-            isPerformingAction = true
-            do {
-                try await viewModel.startTask(task)
-            } catch {
-                errorMessage = error.localizedDescription
-                showingError = true
-            }
-            isPerformingAction = false
         }
     }
     

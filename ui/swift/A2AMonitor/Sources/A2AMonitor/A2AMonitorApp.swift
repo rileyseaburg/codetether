@@ -94,6 +94,7 @@ struct ContentView: View {
 
     enum Tab: String, CaseIterable {
         case command = "Agents"
+        case tasks = "Tasks"
         case activity = "Activity"
         case fleet = "Fleet"
         case environments = "Environments"
@@ -101,6 +102,7 @@ struct ContentView: View {
         var icon: String {
             switch self {
             case .command: return "bubble.left.and.bubble.right.fill"
+            case .tasks: return "checklist"
             case .activity: return "list.bullet.rectangle.fill"
             case .fleet: return "cpu"
             case .environments: return "lock.shield.fill"
@@ -221,6 +223,8 @@ struct ContentView: View {
         switch tab {
         case .command:
             AgentWorkspaceView(controller: viewModel.workSessionController)
+        case .tasks:
+            TasksView()
         case .activity:
             ActivityView()
         case .fleet:
@@ -259,9 +263,10 @@ struct SidebarView: View {
 struct MacSettingsView: View {
     @EnvironmentObject var viewModel: MonitorViewModel
     @EnvironmentObject var authService: AuthService
-    @AppStorage("serverURL") private var serverURL = "https://api.codetether.run"
+    @AppStorage("serverURL") private var serverURL = ServerEndpoint.recommended.url
     @AppStorage("autoReconnect") private var autoReconnect = true
     @AppStorage("refreshInterval") private var refreshInterval = 5.0
+    @State private var showingServerSettings = false
 
     var body: some View {
         ZStack {
@@ -271,8 +276,24 @@ struct MacSettingsView: View {
                 VStack(spacing: 24) {
                     // Server Section
                     SettingsSection(title: "Server", icon: "server.rack") {
-                        VStack(spacing: 16) {
-                            SettingsTextField(title: "Server URL", text: $serverURL)
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Server Auth URL")
+                                        .font(.caption)
+                                        .foregroundColor(.white.opacity(0.7))
+                                    Text(ServerEndpoint.normalizedURL(serverURL).isEmpty ? ServerEndpoint.recommended.url : serverURL)
+                                        .font(.footnote.monospaced())
+                                        .foregroundColor(.white)
+                                        .textSelection(.enabled)
+                                }
+                                Spacer()
+                                Button("Change") {
+                                    showingServerSettings = true
+                                }
+                                .foregroundColor(.cyan)
+                            }
+                            SettingsRow(label: "Keycloak SSO", value: ServerEndpoint.keycloakIssuerURL)
                             SettingsToggle(title: "Auto Reconnect", isOn: $autoReconnect)
                         }
                     }
@@ -333,6 +354,13 @@ struct MacSettingsView: View {
             }
         }
         .frame(width: 450, height: 550)
+        .sheet(isPresented: $showingServerSettings) {
+            ServerSettingsSheet(serverURL: $serverURL)
+        }
+        .onChange(of: serverURL) { _, newValue in
+            authService.updateBaseURL(newValue)
+            viewModel.updateServerURL(newValue)
+        }
     }
 }
 #endif

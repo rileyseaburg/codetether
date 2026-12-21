@@ -3,7 +3,11 @@ using A2AMonitor.Services;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Security.Credentials.UI;
 
 namespace A2AMonitor;
 
@@ -12,6 +16,7 @@ public sealed partial class MainWindow : Window
     private WorkSession? _selectedSession;
     private CancellationTokenSource? _backgroundCts;
     private bool _updatingModelPicker;
+    private ToggleButton? _openFleetRow;
 
     public MainWindow()
     {
@@ -23,7 +28,15 @@ public sealed partial class MainWindow : Window
             AppWindow.SetIcon(iconPath);
 
         SessionsListView.ItemsSource = App.Controller.Sessions;
-        TasksListView.ItemsSource = App.Controller.Tasks;
+        App.Controller.PropertyChanged += OnTaskRefresh;
+        App.Auth.SessionExpired += OnSessionExpired;
+        Closed += (_, _) =>
+        {
+            App.Auth.SessionExpired -= OnSessionExpired;
+            App.Controller.PropertyChanged -= OnTaskRefresh;
+            _backgroundCts?.Cancel();
+            CloseTaskDetails();
+        };
         ActivityListView.ItemsSource = App.Controller.ActivityMessages;
         FleetListView.ItemsSource = App.Controller.Workers;
 
@@ -33,6 +46,7 @@ public sealed partial class MainWindow : Window
     private async Task InitializeAsync()
     {
         await App.Auth.RestoreSessionAsync();
+        ServerUrlBox.Text = App.Auth.BaseUrl;
         UpdateAuthVisualState();
         if (App.Auth.IsAuthenticated)
             StartRealtimeSync();
@@ -43,9 +57,16 @@ public sealed partial class MainWindow : Window
         var signedIn = App.Auth.IsAuthenticated;
         LoginOverlay.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         MainNav.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
+        UnlockButton.Visibility = !signedIn && App.Auth.HelloRequired ? Visibility.Visible : Visibility.Collapsed;
+        HelloButton.Visibility = signedIn && !App.Auth.IsGuestMode && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+            ? Visibility.Visible : Visibility.Collapsed;
+        HelloButton.Content = App.Auth.HelloRequired ? "Disable Windows Hello" : "Enable Windows Hello";
+        SignOutButton.Content = App.Auth.IsGuestMode ? "Sign in" : "Sign Out";
 
         if (signedIn)
         {
+            PasswordBox.Password = "";
+            LoginNotice.Visibility = Visibility.Collapsed;
             UserIdentityText.Text = App.Auth.IsGuestMode
                 ? "Guest Mode"
                 : (App.Auth.CurrentUser?.DisplayName ?? "Signed In");
@@ -64,7 +85,10 @@ public sealed partial class MainWindow : Window
             // Initial refresh
             DispatcherQueue.TryEnqueue(async () =>
             {
+                if (ct.IsCancellationRequested) return;
                 await App.Controller.RefreshAllAsync(ct);
+                if (ct.IsCancellationRequested) return;
+                SyncErrorBanner();
                 RenderSelectedSession();
             });
 
@@ -72,12 +96,14 @@ public sealed partial class MainWindow : Window
             _ = App.Client.StreamMonitorEventsAsync(
                 msg => DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (ct.IsCancellationRequested) return;
                     App.Controller.ActivityMessages.Insert(0, msg);
                     while (App.Controller.ActivityMessages.Count > 500)
                         App.Controller.ActivityMessages.RemoveAt(App.Controller.ActivityMessages.Count - 1);
                 }),
                 connected => DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (ct.IsCancellationRequested) return;
                     App.Controller.IsStreamConnected = connected;
                     ConnectionBadgeText.Text = connected ? "● Live SSE Connected" : "○ Reconnecting…";
                 }),
@@ -91,7 +117,7 @@ public sealed partial class MainWindow : Window
                     await Task.Delay(TimeSpan.FromSeconds(3), ct);
                     DispatcherQueue.TryEnqueue(async () =>
                     {
-                        if (_selectedSession is { IsRunning: true })
+                        if (!ct.IsCancellationRequested && _selectedSession is { IsRunning: true })
                         {
                             try
                             {
@@ -109,11 +135,81 @@ public sealed partial class MainWindow : Window
 
     // MARK: - Auth Handlers
 
+    private static void CopyTextToClipboard(string text)
+    {
+        var dp = new DataPackage();
+        dp.SetText(text);
+        Clipboard.SetContent(dp);
+        Clipboard.Flush();
+    }
+
+    private void ShowLoginError(string message)
+    {
+        LoginErrorText.Text = message;
+        LoginErrorHint.Text = "Click to copy error details";
+        LoginErrorButton.Visibility = Visibility.Visible;
+    }
+
+    private void HideLoginError()
+    {
+        LoginErrorButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnCopyLoginErrorClick(object sender, RoutedEventArgs e)
+    {
+        var payload = $"A2A Monitor Login Error\nServer: {App.Auth.BaseUrl}\nTime: {DateTimeOffset.UtcNow:O}\nError: {LoginErrorText.Text}";
+        CopyTextToClipboard(payload);
+        LoginErrorHint.Text = "Copied to clipboard!";
+    }
+
+    private void OnCopyBannerErrorClick(object sender, RoutedEventArgs e)
+    {
+        var payload = $"A2A Monitor API Error\nServer: {App.Auth.BaseUrl}\nTime: {DateTimeOffset.UtcNow:O}\nError: {AppErrorBanner.Message}";
+        CopyTextToClipboard(payload);
+        CopyBannerErrorButton.Content = "Copied!";
+    }
+
+    private void SyncErrorBanner()
+    {
+        if (!App.Auth.IsAuthenticated) { AppErrorBanner.IsOpen = false; return; }
+        if (!string.IsNullOrWhiteSpace(App.Controller.ErrorMessage))
+        {
+            AppErrorBanner.Message = $"{App.Controller.ErrorMessage} (Server: {App.Auth.BaseUrl})";
+            CopyBannerErrorButton.Content = "Copy Error";
+            AppErrorBanner.IsOpen = true;
+        }
+        else
+        {
+            AppErrorBanner.IsOpen = false;
+        }
+    }
+
+    private async void OnWebSignInClick(object sender, RoutedEventArgs e)
+    {
+        HideLoginError();
+        LoginOverlay.IsEnabled = false;
+        try
+        {
+            await App.Auth.SignInWithCodeTetherWebAsync("https://codetether.run");
+            ServerUrlBox.Text = App.Auth.BaseUrl;
+            UpdateAuthVisualState();
+            StartRealtimeSync();
+        }
+        catch (Exception ex)
+        {
+            ShowLoginError(ex.Message);
+        }
+        finally
+        {
+            LoginOverlay.IsEnabled = true;
+        }
+    }
+
     private async void OnKeycloakSignInClick(object sender, RoutedEventArgs e)
     {
-        LoginErrorText.Visibility = Visibility.Collapsed;
+        HideLoginError();
         App.Auth.BaseUrl = ServerUrlBox.Text;
-        KeycloakSignInButton.IsEnabled = false;
+        LoginOverlay.IsEnabled = false;
         try
         {
             await App.Auth.SignInWithKeycloakAsync();
@@ -122,20 +218,19 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            LoginErrorText.Text = ex.Message;
-            LoginErrorText.Visibility = Visibility.Visible;
+            ShowLoginError(ex.Message);
         }
         finally
         {
-            KeycloakSignInButton.IsEnabled = true;
+            LoginOverlay.IsEnabled = true;
         }
     }
 
     private async void OnPasswordSignInClick(object sender, RoutedEventArgs e)
     {
-        LoginErrorText.Visibility = Visibility.Collapsed;
+        HideLoginError();
         App.Auth.BaseUrl = ServerUrlBox.Text;
-        PasswordSignInButton.IsEnabled = false;
+        LoginOverlay.IsEnabled = false;
         try
         {
             await App.Auth.LoginAsync(EmailBox.Text.Trim(), PasswordBox.Password);
@@ -144,12 +239,11 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            LoginErrorText.Text = ex.Message;
-            LoginErrorText.Visibility = Visibility.Visible;
+            ShowLoginError(ex.Message);
         }
         finally
         {
-            PasswordSignInButton.IsEnabled = true;
+            LoginOverlay.IsEnabled = true;
         }
     }
 
@@ -161,10 +255,84 @@ public sealed partial class MainWindow : Window
         StartRealtimeSync();
     }
 
-    private async void OnSignOutClick(object sender, RoutedEventArgs e)
+    private async Task<bool> VerifyHelloAsync()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ||
+            await UserConsentVerifier.CheckAvailabilityAsync() != UserConsentVerifierAvailability.Available)
+            throw new InvalidOperationException("Windows Hello is unavailable. Check Windows sign-in options or sign in with CodeTether.");
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var result = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(hwnd,
+            "Verify your identity for A2A Monitor on this PC.");
+        if (result == UserConsentVerificationResult.Verified) return true;
+        if (result == UserConsentVerificationResult.Canceled) return false;
+        throw new InvalidOperationException("Windows Hello could not verify you. Try again or sign in with CodeTether.");
+    }
+
+    private async void OnUnlockClick(object sender, RoutedEventArgs args)
+    {
+        LoginOverlay.IsEnabled = false;
+        HideLoginError();
+        try
+        {
+            await App.Auth.RestoreSessionAsync(VerifyHelloAsync);
+            if (!App.Auth.IsAuthenticated) return;
+            ServerUrlBox.Text = App.Auth.BaseUrl;
+            UpdateAuthVisualState();
+            StartRealtimeSync();
+        }
+        catch (Exception ex) { ShowLoginError(ex.Message); }
+        finally { LoginOverlay.IsEnabled = true; }
+    }
+
+    private async void OnHelloClick(object sender, RoutedEventArgs args)
+    {
+        HelloButton.IsEnabled = false;
+        HelloNotice.Visibility = Visibility.Collapsed;
+        try
+        {
+            var enabled = !App.Auth.HelloRequired;
+            await App.Auth.SetHelloAsync(enabled, VerifyHelloAsync);
+            if (!App.Auth.IsAuthenticated || App.Auth.HelloRequired != enabled) return;
+            HelloButton.Content = enabled ? "Disable Windows Hello" : "Enable Windows Hello";
+            HelloNotice.Text = enabled ? "Use Windows Hello to unlock this session next time." : "Automatic session restore is on.";
+            HelloNotice.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            HelloNotice.Text = ex.Message;
+            HelloNotice.Visibility = Visibility.Visible;
+        }
+        finally { HelloButton.IsEnabled = true; }
+    }
+
+    private void OnSessionExpired() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (App.Auth.IsAuthenticated) return;
+        ResetSessionView();
+        UpdateAuthVisualState();
+        LoginNotice.Text = "Your session expired. Sign in again to reconnect.";
+        LoginNotice.Visibility = Visibility.Visible;
+        KeycloakSignInButton.Focus(FocusState.Programmatic);
+    });
+
+    private void ResetSessionView()
     {
         _backgroundCts?.Cancel();
+        ResetTasks();
+        App.Controller.ResetSession();
+        AppErrorBanner.IsOpen = false;
+        AppErrorBanner.Message = "";
+        HelloNotice.Visibility = LoginNotice.Visibility = Visibility.Collapsed;
+        HideLoginError();
+        ChatMessagesPanel.Children.Clear();
+        ChatModelPicker.ItemsSource = null;
+        ChatComposerBox.Text = string.Empty;
         _selectedSession = null;
+    }
+
+    private async void OnSignOutClick(object sender, RoutedEventArgs e)
+    {
+        ResetSessionView();
         await App.Auth.LogoutAsync();
         UpdateAuthVisualState();
     }
@@ -172,6 +340,7 @@ public sealed partial class MainWindow : Window
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
         await App.Controller.RefreshAllAsync();
+        SyncErrorBanner();
         RenderSelectedSession();
     }
 
@@ -182,8 +351,53 @@ public sealed partial class MainWindow : Window
         var tag = (args.SelectedItem as NavigationViewItem)?.Tag?.ToString() ?? "agents";
         AgentsPanel.Visibility = tag == "agents" ? Visibility.Visible : Visibility.Collapsed;
         TasksPanel.Visibility = tag == "tasks" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag != "tasks") CloseTaskDetails();
         ActivityPanel.Visibility = tag == "activity" ? Visibility.Visible : Visibility.Collapsed;
         FleetPanel.Visibility = tag == "fleet" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // MARK: - Fleet grid (mirrors the Tasks row pattern from TaskGrid.tsx)
+
+    private void OnFleetViewportChanged(object sender, SizeChangedEventArgs e) => FleetTable.Width = Math.Max(700, e.NewSize.Width);
+
+    /// <summary>Single-open accordion: each detail row's visibility follows its toggle's IsChecked.</summary>
+    private void OnFleetExpand(object sender, RoutedEventArgs e)
+    {
+        var button = (ToggleButton)sender;
+        if (button.IsChecked == true)
+        {
+            if (_openFleetRow is { } previous && !ReferenceEquals(previous, button))
+            {
+                previous.IsChecked = false;
+                SetChevron(previous, "\uE76C");
+            }
+            _openFleetRow = button;
+            SetChevron(button, "\uE70D");
+            button.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.0 });
+        }
+        else
+        {
+            SetChevron(button, "\uE76C");
+            if (ReferenceEquals(_openFleetRow, button)) _openFleetRow = null;
+        }
+    }
+
+    /// <summary>Row templates root at a StackPanel that owns their namescope, so the chevron is looked up there.</summary>
+    private static void SetChevron(ToggleButton row, string glyph)
+    {
+        if (row.Parent is StackPanel host && host.FindName("Chevron") is FontIcon chevron)
+            chevron.Glyph = glyph;
+    }
+
+    /// <summary>Keeps the fleet header count and empty state in step with the worker collection after a refresh.</summary>
+    private void UpdateFleetSummary()
+    {
+        var count = App.Controller.Workers.Count;
+        FleetCount.Text = count == 0 ? "" : $"{count} {(count == 1 ? "agent" : "agents")}";
+        FleetEmpty.Text = App.Controller.ErrorMessage == null
+            ? "No agents connected. Refresh once a worker registers."
+            : "Fleet unavailable. Refresh to retry.";
+        FleetEmpty.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // MARK: - Work Sessions
@@ -194,9 +408,12 @@ public sealed partial class MainWindow : Window
         RenderSelectedSession();
     }
 
-    private async void OnNewSessionClick(object sender, RoutedEventArgs e)
+    private void OnNewSessionClick(object sender, RoutedEventArgs e) => StartNewChat("");
+
+    private async void StartNewChat(string draft)
     {
-        await App.Controller.RefreshAllAsync();
+        if (draft.Length == 0) await App.Controller.RefreshAllAsync();
+        if (!App.Auth.IsAuthenticated) return;
         var workers = App.Controller.OnlineSessionWorkers;
         if (workers.Count == 0)
         {
@@ -214,8 +431,11 @@ public sealed partial class MainWindow : Window
         var workerCombo = new ComboBox { Header = "Agent", HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = workers, DisplayMemberPath = nameof(AgentWorker.DisplayName), SelectedIndex = 0 };
         var projectCombo = new ComboBox { Header = "Project", HorizontalAlignment = HorizontalAlignment.Stretch, DisplayMemberPath = nameof(Codebase.Name) };
         var modelSearch = new TextBox { Header = "Filter Models", PlaceholderText = "Search provider or model…" };
-        var modelCombo = new ComboBox { Header = "Model", HorizontalAlignment = HorizontalAlignment.Stretch, DisplayMemberPath = nameof(WorkerModelOption.Id) };
-        var promptBox = new TextBox { Header = "Task Prompt", PlaceholderText = "Describe what you want the agent to do…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 120 };
+        var catalog = App.Controller.Models;
+        var modelCombo = new ComboBox { Header = "Account model", HorizontalAlignment = HorizontalAlignment.Stretch,
+            PlaceholderText = catalog.Options.Count == 0 ? "No models available · refresh to retry" : "Choose a model",
+            DisplayMemberPath = nameof(WorkerModelOption.Display) };
+        var promptBox = new TextBox { Header = "First message", Text = draft, PlaceholderText = "Describe what you want the agent to do…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 120 };
 
         void SyncWorkerOptions()
         {
@@ -223,18 +443,24 @@ public sealed partial class MainWindow : Window
             var projects = App.Controller.ProjectsFor(w);
             projectCombo.ItemsSource = projects;
             projectCombo.SelectedIndex = projects.Count > 0 ? 0 : -1;
+        }
 
+        void FilterModels()
+        {
+            var selected = modelCombo.SelectedItem as WorkerModelOption;
             var q = modelSearch.Text.Trim();
-            var filtered = w.ModelOptions
+            var filtered = catalog.Options
                 .Where(m => string.IsNullOrEmpty(q) || m.Id.Contains(q, StringComparison.OrdinalIgnoreCase) || m.ProviderName.Contains(q, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             modelCombo.ItemsSource = filtered;
-            modelCombo.SelectedIndex = filtered.Count > 0 ? 0 : -1;
+            modelCombo.SelectedItem = filtered.FirstOrDefault(m => m.Id == selected?.Id)
+                ?? filtered.FirstOrDefault(m => m.IsDefault);
         }
 
         workerCombo.SelectionChanged += (_, _) => SyncWorkerOptions();
-        modelSearch.TextChanged += (_, _) => SyncWorkerOptions();
+        modelSearch.TextChanged += (_, _) => FilterModels();
         SyncWorkerOptions();
+        FilterModels();
 
         var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
         panel.Children.Add(workerCombo);
@@ -253,20 +479,28 @@ public sealed partial class MainWindow : Window
             XamlRoot = Content.XamlRoot
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary &&
+        void Validate() => dialog.IsPrimaryButtonEnabled = projectCombo.SelectedItem != null &&
+            modelCombo.SelectedItem != null && !string.IsNullOrWhiteSpace(promptBox.Text);
+        projectCombo.SelectionChanged += (_, _) => Validate();
+        modelCombo.SelectionChanged += (_, _) => Validate();
+        promptBox.TextChanged += (_, _) => Validate();
+        Validate();
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && App.Auth.IsAuthenticated &&
             workerCombo.SelectedItem is AgentWorker selectedWorker &&
             projectCombo.SelectedItem is Codebase selectedProject &&
             modelCombo.SelectedItem is WorkerModelOption selectedModel)
         {
             try
             {
-                var session = await App.Controller.StartSessionAsync(selectedWorker, selectedProject, promptBox.Text, selectedModel.Id);
+                var session = await App.Controller.StartSessionAsync(selectedWorker, selectedProject, promptBox.Text, selectedModel);
+                MainNav.SelectedItem = MainNav.MenuItems.OfType<NavigationViewItem>().First(item => (string)item.Tag == "agents");
                 SessionsListView.SelectedItem = session;
                 _selectedSession = session;
                 RenderSelectedSession();
             }
             catch (Exception ex)
             {
+                if (!App.Auth.IsAuthenticated) return;
                 var err = new ContentDialog { Title = "Could not start session", Content = ex.Message, CloseButtonText = "OK", XamlRoot = Content.XamlRoot };
                 await err.ShowAsync();
             }
@@ -278,7 +512,7 @@ public sealed partial class MainWindow : Window
         if (_updatingModelPicker || _selectedSession is null) return;
         if (ChatModelPicker.SelectedItem is WorkerModelOption option)
         {
-            App.Controller.SelectModel(_selectedSession, option.Id);
+            App.Controller.SelectModel(_selectedSession, option);
         }
     }
 
@@ -301,6 +535,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (!App.Auth.IsAuthenticated) return;
             var err = new ContentDialog { Title = "Send failed", Content = ex.Message, CloseButtonText = "OK", XamlRoot = Content.XamlRoot };
             await err.ShowAsync();
         }
@@ -339,10 +574,11 @@ public sealed partial class MainWindow : Window
         ChatSendButton.Content = _selectedSession.IsRunning ? "Steer" : "Send";
 
         _updatingModelPicker = true;
-        var models = App.Controller.ModelsFor(_selectedSession);
-        ChatModelPicker.ItemsSource = models;
-        ChatModelPicker.DisplayMemberPath = nameof(WorkerModelOption.Id);
-        ChatModelPicker.SelectedItem = models.FirstOrDefault(m => m.Id == _selectedSession.Model);
+        var models = App.Controller.Models;
+        ChatModelPicker.ItemsSource = models.Options;
+        ChatModelPicker.DisplayMemberPath = nameof(WorkerModelOption.Display);
+        ChatModelPicker.SelectedItem = _selectedSession.ModelOverride == null ? models.Default
+            : models.Options.FirstOrDefault(m => m.Id == _selectedSession.ModelOverride);
         _updatingModelPicker = false;
 
         foreach (var turn in _selectedSession.Turns)
@@ -440,20 +676,35 @@ public sealed partial class MainWindow : Window
 
             if (!string.IsNullOrWhiteSpace(turn.Error))
             {
-                agentCardStack.Children.Add(new TextBlock
+                var errText = turn.Error;
+                var taskId = turn.TaskId ?? "none";
+                var modelId = _selectedSession.Model ?? "none";
+                var copyBtn = new Button { Content = "Copy Error" };
+                copyBtn.Click += (_, _) =>
                 {
-                    Text = $"Error: {turn.Error}",
-                    Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 248, 113, 113)),
-                    TextWrapping = TextWrapping.Wrap,
-                    IsTextSelectionEnabled = true
-                });
+                    CopyTextToClipboard($"A2A Monitor Task Error\nServer: {App.Auth.BaseUrl}\nWorker: {_selectedSession.WorkerName}\nModel: {modelId}\nTask: {taskId}\nError: {errText}");
+                    copyBtn.Content = "Copied!";
+                };
                 var retryBtn = new Button { Content = "Retry Turn" };
                 retryBtn.Click += async (_, _) =>
                 {
                     await App.Controller.RetryLastTurnAsync(_selectedSession);
                     RenderSelectedSession();
                 };
-                agentCardStack.Children.Add(retryBtn);
+
+                agentCardStack.Children.Add(new TextBlock
+                {
+                    Text = $"Error: {errText}",
+                    Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 248, 113, 113)),
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
+                });
+                agentCardStack.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children = { copyBtn, retryBtn }
+                });
             }
 
             var agentCard = new Border
@@ -468,4 +719,59 @@ public sealed partial class MainWindow : Window
             ChatMessagesPanel.Children.Add(agentCard);
         }
     }
+}
+
+/// <summary>Pill text colour for a task row status, mirroring TaskGrid.tsx status colours.</summary>
+public sealed class TaskStatusBrushConverter : IValueConverter
+{
+    private static readonly Brush Green = new SolidColorBrush(ColorHelper.FromArgb(255, 94, 226, 172));
+    private static readonly Brush Red = new SolidColorBrush(ColorHelper.FromArgb(255, 253, 147, 148));
+    private static readonly Brush Amber = new SolidColorBrush(ColorHelper.FromArgb(255, 251, 191, 88));
+    private static readonly Brush Cyan = new SolidColorBrush(Colors.Cyan);
+    private static readonly Brush Muted = new SolidColorBrush(Colors.LightGray);
+
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        if (value is not TaskRow row) return Muted;
+        return row.Status switch
+        {
+            "completed" or "succeeded" => Green,
+            "error" or "failed" or "timed_out" => Red,
+            "pending" or "queued" => Amber,
+            _ => row.Task.IsRunning ? Cyan : Muted
+        };
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();
+}
+
+/// <summary>Pill text colour for an agent worker status: online green, offline gray, anything else amber.</summary>
+public sealed class WorkerStatusBrushConverter : IValueConverter
+{
+    private static readonly Brush Green = new SolidColorBrush(ColorHelper.FromArgb(255, 94, 226, 172));
+    private static readonly Brush Amber = new SolidColorBrush(ColorHelper.FromArgb(255, 251, 191, 88));
+    private static readonly Brush Muted = new SolidColorBrush(Colors.LightGray);
+
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        var status = (value as AgentWorker)?.Status?.ToLowerInvariant();
+        return status switch
+        {
+            "active" or "online" => Green,
+            "offline" or null => Muted,
+            _ => Amber
+        };
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();
+}
+
+/// <summary>Drives the fleet detail row's visibility from its row toggle's IsChecked.</summary>
+public sealed class BoolToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language) =>
+        value is true ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        value is Visibility.Visible;
 }

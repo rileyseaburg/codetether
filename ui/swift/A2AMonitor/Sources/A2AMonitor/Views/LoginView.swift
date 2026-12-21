@@ -13,7 +13,7 @@ struct LoginView: View {
     @State private var showError = false
     @State private var rememberMe = true
 
-    @AppStorage("serverURL") private var serverURL = "https://api.codetether.run"
+    @AppStorage("serverURL") private var serverURL = ServerEndpoint.recommended.url
     @AppStorage("lastUsername") private var lastUsername = ""
     @State private var showServerSettings = false
 
@@ -291,28 +291,55 @@ struct LoginView: View {
 
     private var serverButton: some View {
         Button(action: { showServerSettings = true }) {
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
                 Image(systemName: "server.rack")
-                    .font(.caption)
-                Text(cleanServerURL(serverURL))
-                    .lineLimit(1)
+                    .font(.subheadline)
+                    .foregroundColor(.cyan)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Server Auth URL")
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                            .foregroundColor(.white.opacity(0.65))
+                        if ServerEndpoint.matchingPreset(for: serverURL)?.isRecommended == true {
+                            Text("Recommended")
+                                .font(.caption2)
+                                .fontWeight(.semibold)
+                                .foregroundColor(.cyan)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.cyan.opacity(0.18))
+                                .clipShape(Capsule())
+                        }
+                    }
+                    Text(ServerEndpoint.normalizedURL(serverURL).isEmpty ? ServerEndpoint.recommended.url : serverURL)
+                        .font(.footnote.monospaced())
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.5))
             }
-            .font(.subheadline)
-            .fontWeight(.medium)
-            .foregroundColor(.white.opacity(0.7))
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Color.white.opacity(0.15))
-            .clipShape(Capsule())
+            .padding(.vertical, 12)
+            .background(Color.white.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.white.opacity(0.2), lineWidth: 1)
+            )
         }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 420)
         .padding(.bottom, 32)
-    }
-
-    // MARK: - Helpers
-
-    private func cleanServerURL(_ url: String) -> String {
-        url.replacingOccurrences(of: "http://", with: "")
-           .replacingOccurrences(of: "https://", with: "")
+        .accessibilityIdentifier("auth.serverURL")
     }
 
     private func signInWithKeycloak() {
@@ -369,6 +396,7 @@ struct ServerSettingsSheet: View {
     @Binding var serverURL: String
     @Environment(\.dismiss) private var dismiss
     @State private var tempURL: String = ""
+    @State private var showCustomInput = false
     @State private var isChecking = false
     @State private var connectionStatus: ConnectionStatus = .unknown
 
@@ -378,24 +406,29 @@ struct ServerSettingsSheet: View {
         case failure(String)
     }
 
+    private var normalizedTempURL: String {
+        ServerEndpoint.normalizedURL(tempURL)
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 LiquidGradientBackground()
 
                 ScrollView {
-                    VStack(spacing: 24) {
+                    VStack(spacing: 20) {
                         headerSection
-                        urlInputSection
-                        connectionStatusView
                         presetsSection
-                        Spacer(minLength: 40)
+                        identityProviderSection
+                        customURLSection
+                        connectionStatusView
+                        Spacer(minLength: 20)
                         actionButtons
                     }
                     .padding(24)
                 }
             }
-            .navigationTitle("Server")
+            .navigationTitle("Server Auth")
             #if os(iOS)
             .navigationBarTitleDisplayModeInline()
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -407,59 +440,132 @@ struct ServerSettingsSheet: View {
                 }
             }
             .onAppear {
-                tempURL = serverURL
+                let current = ServerEndpoint.normalizedURL(serverURL)
+                tempURL = current.isEmpty ? ServerEndpoint.recommended.url : current
+                showCustomInput = ServerEndpoint.isCustomURL(tempURL)
             }
         }
         #if os(macOS)
-        .frame(minWidth: 450, minHeight: 500)
+        .frame(minWidth: 450, minHeight: 540)
         #endif
     }
 
     private var headerSection: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Image(systemName: "server.rack")
-                .font(.system(size: 48))
+                .font(.system(size: 44))
                 .foregroundColor(.cyan)
                 .shadow(color: .cyan.opacity(0.5), radius: 15)
 
-            Text("Server Configuration")
+            Text("Choose Server Auth URL")
                 .font(.title2)
                 .fontWeight(.bold)
                 .foregroundColor(.white)
+
+            Text("Select the server URL below for authentication — no need to type it.")
+                .font(.subheadline)
+                .foregroundColor(.white.opacity(0.75))
+                .multilineTextAlignment(.center)
         }
-        .padding(.top, 20)
+        .padding(.top, 12)
     }
 
-    private var urlInputSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Server URL")
+    private var presetsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Available Servers")
                 .font(.caption)
                 .fontWeight(.semibold)
                 .foregroundColor(.white.opacity(0.8))
 
-            HStack {
-                TextField("https://api.codetether.run", text: $tempURL)
-                    .foregroundColor(.white)
-                    #if os(iOS)
-                    .keyboardType(.URL)
-                    .autocapitalization(.none)
-                    #endif
-                    .disableAutocorrection(true)
-                    .onSubmit { checkConnection() }
-
-                if case .checking = connectionStatus {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                        .scaleEffect(0.8)
+            VStack(spacing: 10) {
+                ForEach(ServerEndpoint.presets) { preset in
+                    let isSelected = ServerEndpoint.matchingPreset(for: tempURL)?.id == preset.id
+                    ServerPresetRow(preset: preset, isSelected: isSelected) {
+                        tempURL = preset.url
+                        showCustomInput = false
+                        connectionStatus = .unknown
+                    }
                 }
             }
-            .padding()
-            .background(Color.white.opacity(0.15))
+        }
+    }
+
+    private var identityProviderSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Keycloak SSO Identity URL")
+                .font(.caption)
+                .fontWeight(.semibold)
+                .foregroundColor(.white.opacity(0.8))
+
+            HStack(spacing: 10) {
+                Image(systemName: "person.badge.key.fill")
+                    .foregroundColor(.cyan)
+                Text(ServerEndpoint.keycloakIssuerURL)
+                    .font(.caption.monospaced())
+                    .foregroundColor(.white.opacity(0.9))
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                    .stroke(Color.white.opacity(0.15), lineWidth: 1)
             )
+        }
+    }
+
+    private var customURLSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showCustomInput.toggle()
+                }
+            } label: {
+                HStack {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption)
+                    Text("Use a custom server URL")
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                    Spacer()
+                    Image(systemName: showCustomInput ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundColor(.white.opacity(0.75))
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("server.customToggle")
+
+            if showCustomInput {
+                HStack {
+                    TextField(ServerEndpoint.recommended.url, text: $tempURL)
+                        .accessibilityIdentifier("server.customURLField")
+                        .foregroundColor(.white)
+                        #if os(iOS)
+                        .keyboardType(.URL)
+                        .autocapitalization(.none)
+                        #endif
+                        .disableAutocorrection(true)
+                        .onSubmit { checkConnection() }
+
+                    if case .checking = connectionStatus {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(0.8)
+                    }
+                }
+                .padding()
+                .background(Color.white.opacity(0.15))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                )
+            }
         }
     }
 
@@ -491,27 +597,6 @@ struct ServerSettingsSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    private var presetsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Quick Presets")
-                .font(.caption)
-                .fontWeight(.semibold)
-                .foregroundColor(.white.opacity(0.8))
-
-            HStack(spacing: 10) {
-                PresetButton(title: "Local", icon: "laptopcomputer") {
-                    tempURL = "http://localhost:8000"
-                }
-                PresetButton(title: "Docker", icon: "shippingbox") {
-                    tempURL = "http://localhost:9000"
-                }
-                PresetButton(title: "CodeTether", icon: "cloud") {
-                    tempURL = "https://api.codetether.run"
-                }
-            }
-        }
-    }
-
     private var actionButtons: some View {
         VStack(spacing: 12) {
             Button(action: checkConnection) {
@@ -526,12 +611,12 @@ struct ServerSettingsSheet: View {
                 .foregroundColor(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            .disabled(tempURL.isEmpty || isChecking)
+            .disabled(normalizedTempURL.isEmpty || isChecking)
 
             Button(action: saveAndDismiss) {
                 HStack {
                     Image(systemName: "checkmark.circle.fill")
-                    Text("Save")
+                    Text("Use Selected Server")
                         .fontWeight(.bold)
                 }
                 .frame(maxWidth: .infinity)
@@ -542,21 +627,25 @@ struct ServerSettingsSheet: View {
                 .foregroundColor(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            .disabled(tempURL.isEmpty)
+            .disabled(normalizedTempURL.isEmpty)
+            .accessibilityIdentifier("server.save")
         }
     }
 
     private func saveAndDismiss() {
-        serverURL = tempURL
+        let cleaned = normalizedTempURL
+        serverURL = cleaned.isEmpty ? ServerEndpoint.recommended.url : cleaned
         dismiss()
     }
 
     private func checkConnection() {
+        let targetURL = normalizedTempURL
+        guard !targetURL.isEmpty else { return }
         connectionStatus = .checking
         isChecking = true
 
         Task {
-            let service = AuthService(baseURL: tempURL)
+            let service = AuthService(baseURL: targetURL)
             if let status = await service.checkAuthStatus() {
                 if status.available {
                     connectionStatus = .success("Connected to \(status.realm ?? "server")")
@@ -564,14 +653,14 @@ struct ServerSettingsSheet: View {
                     connectionStatus = .failure(status.message)
                 }
             } else {
-                await checkBasicHealth()
+                await checkBasicHealth(targetURL: targetURL)
             }
             isChecking = false
         }
     }
 
-    private func checkBasicHealth() async {
-        guard let url = URL(string: tempURL)?.appendingPathComponent("health") else {
+    private func checkBasicHealth(targetURL: String) async {
+        guard let url = URL(string: targetURL)?.appendingPathComponent("health") else {
             connectionStatus = .failure("Invalid URL")
             return
         }
@@ -589,33 +678,67 @@ struct ServerSettingsSheet: View {
     }
 }
 
-// MARK: - Preset Button
+// MARK: - Server Preset Row
 
-struct PresetButton: View {
-    let title: String
-    let icon: String
+struct ServerPresetRow: View {
+    let preset: ServerEndpoint
+    let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.title2)
-                Text(title)
-                    .font(.caption)
-                    .fontWeight(.medium)
+            HStack(spacing: 12) {
+                Image(systemName: preset.icon)
+                    .font(.title3)
+                    .foregroundColor(isSelected ? .cyan : .white.opacity(0.75))
+                    .frame(width: 28)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(preset.name)
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundColor(.white)
+                        if preset.isRecommended {
+                            Text("Recommended")
+                                .font(.caption2)
+                                .fontWeight(.bold)
+                                .foregroundColor(.cyan)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.cyan.opacity(0.2))
+                                .clipShape(Capsule())
+                        }
+                    }
+
+                    Text(preset.url)
+                        .font(.caption.monospaced())
+                        .foregroundColor(.white.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Text(preset.subtitle)
+                        .font(.caption2)
+                        .foregroundColor(.white.opacity(0.6))
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundColor(isSelected ? .cyan : .white.opacity(0.35))
             }
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(Color.white.opacity(0.15))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? Color.cyan.opacity(0.16) : Color.white.opacity(0.1))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? Color.cyan.opacity(0.7) : Color.white.opacity(0.2), lineWidth: isSelected ? 1.5 : 1)
             )
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("server.preset.\(preset.id)")
     }
 }
 

@@ -43,6 +43,8 @@ targets:
     platform: iOS
     sources:
       - path: Tests/Unit
+      - path: ../../task-activity.json
+        buildPhase: resources
     dependencies:
       - target: A2AMonitor
     settings:

@@ -8,17 +8,18 @@ namespace A2AMonitor.Services;
 /// <summary>
 /// Unified A2A Platform HTTP + SSE client speaking the exact same contract as Web UI and iOS A2AMonitor.
 /// </summary>
-public sealed class A2AClient
+public sealed partial class A2AClient
 {
     private readonly AuthService _auth;
     private readonly HttpClient _http;
     private readonly JsonSerializerOptions _json = new() { PropertyNameCaseInsensitive = true };
 
-    public A2AClient(AuthService auth)
+    public A2AClient(AuthService auth) : this(auth, new SocketsHttpHandler { UseCookies = false }) { }
+
+    internal A2AClient(AuthService auth, HttpMessageHandler handler)
     {
         _auth = auth;
-        var handler = new SocketsHttpHandler { UseCookies = false };
-        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        _http = new HttpClient(new SessionHandler(auth, handler)) { Timeout = TimeSpan.FromSeconds(30) };
     }
 
     private HttpRequestMessage CreateRequest(HttpMethod method, string path, object? body = null)
@@ -31,58 +32,84 @@ public sealed class A2AClient
         return req;
     }
 
+    private static async Task EnsureSuccessDetailedAsync(HttpResponseMessage resp, string path, CancellationToken ct)
+    {
+        if (resp.IsSuccessStatusCode) return;
+        var body = string.Empty;
+        try { body = await resp.Content.ReadAsStringAsync(ct); } catch { }
+        if (body.Length > 300) body = body[..300] + "…";
+        throw new InvalidOperationException($"HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}) on {path}: {body}".TrimEnd(':', ' '));
+    }
+
     public async Task<List<AgentWorker>> FetchAgentWorkersAsync(bool onlineOnly = false, CancellationToken ct = default)
     {
         var path = onlineOnly ? "/v1/agent/workers?online_only=true&exclude_offline_hours=24" : "/v1/agent/workers?exclude_offline_hours=24";
         using var req = CreateRequest(HttpMethod.Get, path);
         using var resp = await _http.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
+        await EnsureSuccessDetailedAsync(resp, path, ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
         return JsonSerializer.Deserialize<List<AgentWorker>>(json, _json) ?? [];
     }
 
-    public async Task<List<Codebase>> FetchCodebasesAsync(CancellationToken ct = default)
+    public async Task<AccountModels> FetchModelsAsync(CancellationToken ct)
     {
-        using var req = CreateRequest(HttpMethod.Get, "/v1/agent/workspaces");
+        if (!_auth.IsAuthenticated || _auth.IsGuestMode || _auth.AuthorizationHeader == null)
+            return AccountModels.Empty;
+        var tenantId = _auth.TenantId;
+        using var req = CreateRequest(HttpMethod.Get, "/v1/agent/models");
         using var resp = await _http.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
+        var data = JsonSerializer.Deserialize<JsonElement>(await resp.Content.ReadAsStringAsync(ct));
+        return AccountModels.Parse(data, tenantId);
+    }
+
+    public async Task<List<Codebase>> FetchCodebasesAsync(CancellationToken ct = default)
+    {
+        const string path = "/v1/agent/workspaces";
+        using var req = CreateRequest(HttpMethod.Get, path);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureSuccessDetailedAsync(resp, path, ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
         return JsonSerializer.Deserialize<List<Codebase>>(json, _json) ?? [];
     }
 
     public async Task<List<AgentTask>> FetchTasksAsync(CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, "/v1/agent/tasks");
+        const string path = "/v1/agent/tasks";
+        using var req = CreateRequest(HttpMethod.Get, path);
         using var resp = await _http.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
+        await EnsureSuccessDetailedAsync(resp, path, ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
         return JsonSerializer.Deserialize<List<AgentTask>>(json, _json) ?? [];
     }
 
     public async Task<AgentTask> FetchTaskAsync(string taskId, CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, $"/v1/agent/tasks/{Uri.EscapeDataString(taskId)}");
+        var path = $"/v1/agent/tasks/{Uri.EscapeDataString(taskId)}";
+        using var req = CreateRequest(HttpMethod.Get, path);
         using var resp = await _http.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
+        await EnsureSuccessDetailedAsync(resp, path, ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
-        return JsonSerializer.Deserialize<AgentTask>(json, _json)
-            ?? throw new InvalidOperationException("Invalid task payload");
+        var task = JsonSerializer.Deserialize<AgentTask>(json, _json);
+        return task?.Id == taskId ? task : throw new InvalidDataException("Unexpected task identity.");
     }
 
     public async Task<List<RuntimeSession>> FetchRuntimeSessionsAsync(int limit = 50, CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, $"/v1/agent/runtime/sessions?limit={limit}&offset=0");
+        var path = $"/v1/agent/runtime/sessions?limit={limit}&offset=0";
+        using var req = CreateRequest(HttpMethod.Get, path);
         using var resp = await _http.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
+        await EnsureSuccessDetailedAsync(resp, path, ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
         return JsonSerializer.Deserialize<RuntimeSessionsResponse>(json, _json)?.Sessions ?? [];
     }
 
     public async Task<List<MonitorMessage>> FetchMessagesAsync(int limit = 100, CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, $"/v1/monitor/messages?limit={limit}");
+        var path = $"/v1/monitor/messages?limit={limit}";
+        using var req = CreateRequest(HttpMethod.Get, path);
         using var resp = await _http.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
+        await EnsureSuccessDetailedAsync(resp, path, ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
         return JsonSerializer.Deserialize<List<MonitorMessage>>(json, _json) ?? [];
     }
@@ -111,7 +138,7 @@ public sealed class A2AClient
         {
             title,
             prompt,
-            priority = "normal",
+            priority = 2,
             agent_type = "build",
             model,
             metadata
@@ -161,7 +188,7 @@ public sealed class A2AClient
         Action<bool> onConnectionChanged,
         CancellationToken ct)
     {
-        using var sseHttp = new HttpClient(new SocketsHttpHandler { UseCookies = false })
+        using var sseHttp = new HttpClient(new SessionHandler(_auth, new SocketsHttpHandler { UseCookies = false }))
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
@@ -214,6 +241,7 @@ public sealed class A2AClient
                     }
                 }
             }
+            catch (UnauthorizedAccessException) { break; }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;

@@ -4,7 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var viewModel: MonitorViewModel
     @EnvironmentObject var authService: AuthService
-    @AppStorage("serverURL") private var serverURL = "https://api.codetether.run"
+    @AppStorage("serverURL") private var serverURL = ServerEndpoint.recommended.url
     @AppStorage("autoReconnect") private var autoReconnect = true
     @AppStorage("refreshInterval") private var refreshInterval = 5.0
     @AppStorage("notificationsEnabled") private var notificationsEnabled = true
@@ -14,6 +14,7 @@ struct SettingsView: View {
     
     @State private var showingLogoutConfirmation = false
     @State private var showingResetConfirmation = false
+    @State private var showingServerSettings = false
     
     var body: some View {
         ScrollView {
@@ -37,6 +38,13 @@ struct SettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayModeLarge()
         #endif
+        .sheet(isPresented: $showingServerSettings) {
+            ServerSettingsSheet(serverURL: $serverURL)
+        }
+        .onChange(of: serverURL) { _, newValue in
+            authService.updateBaseURL(newValue)
+            viewModel.updateServerURL(newValue)
+        }
         .alert("Sign Out", isPresented: $showingLogoutConfirmation) {
             Button("Cancel", role: .cancel) { }
             Button("Sign Out", role: .destructive) {
@@ -60,22 +68,60 @@ struct SettingsView: View {
     private var serverSection: some View {
         SettingsSectionCard(title: "Server", icon: "server.rack") {
             VStack(spacing: 16) {
-                // Server URL
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Server URL")
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.7))
-                    TextField("https://api.codetether.run", text: $serverURL)
-                        .textFieldStyle(.plain)
+                // Server Auth URL
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Server Auth URL")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.7))
+                        if ServerEndpoint.matchingPreset(for: serverURL)?.isRecommended == true {
+                            Text("Recommended")
+                                .font(.caption2)
+                                .fontWeight(.semibold)
+                                .foregroundColor(.cyan)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.cyan.opacity(0.18))
+                                .clipShape(Capsule())
+                        }
+                        Spacer()
+                        Button("Change") {
+                            showingServerSettings = true
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.cyan)
+                    }
+
+                    Text(ServerEndpoint.normalizedURL(serverURL).isEmpty ? ServerEndpoint.recommended.url : serverURL)
+                        .font(.footnote.monospaced())
                         .foregroundColor(.white)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                         .background(Color.white.opacity(0.1))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                        #if os(iOS)
-                        .keyboardType(.URL)
-                        .autocapitalization(.none)
-                        .textContentType(.URL)
-                        #endif
+
+                    if ServerEndpoint.matchingPreset(for: serverURL)?.isRecommended != true {
+                        Button {
+                            serverURL = ServerEndpoint.recommended.url
+                        } label: {
+                            Label("Use recommended (\(ServerEndpoint.recommended.url))", systemImage: "checkmark.seal.fill")
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(.cyan)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("Keycloak SSO:")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.55))
+                        Text(ServerEndpoint.keycloakIssuerURL)
+                            .font(.caption2.monospaced())
+                            .foregroundColor(.white.opacity(0.75))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
                 
                 // Auto Reconnect Toggle
@@ -304,7 +350,7 @@ struct SettingsView: View {
     // MARK: - Helpers
     
     private func resetToDefaults() {
-        serverURL = "https://api.codetether.run"
+        serverURL = ServerEndpoint.recommended.url
         autoReconnect = true
         refreshInterval = 5.0
         notificationsEnabled = true

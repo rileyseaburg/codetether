@@ -37,6 +37,7 @@ class MonitorViewModel: ObservableObject {
     // Tasks
     @Published var tasks: [AgentTask] = []
     @Published var taskFilter: TaskStatus?
+    @Published private(set) var taskLoadFailed = false
 
     // Unified codetether-agent control plane
     @Published var runtimeSessions: [RuntimeSession] = []
@@ -546,7 +547,9 @@ class MonitorViewModel: ObservableObject {
     func loadTasks() async {
         do {
             tasks = try await client.fetchTasks()
+            taskLoadFailed = false
         } catch {
+            taskLoadFailed = true
             print("Failed to load tasks: \(error)")
         }
     }
@@ -582,21 +585,8 @@ class MonitorViewModel: ObservableObject {
         await loadTasks()
     }
 
-    func startTask(_ task: AgentTask) async throws {
-        guard let codebaseId = task.codebaseId,
-              let codebase = codebases.first(where: { $0.id == codebaseId }) else {
-            return
-        }
-
-        let prompt = """
-        Task: \(task.title)
-
-        Description: \(task.description)
-        \(task.context != nil ? "\nContext: \(task.context!)" : "")
-        """
-
-        try await triggerAgent(codebase: codebase, prompt: prompt)
-        await loadTasks()
+    func followTask(workspace: String, taskID: String, update: ([String]) -> Void) async throws {
+        try await client.followTask(workspace: workspace, taskID: taskID, update: update)
     }
 
     var filteredTasks: [AgentTask] {

@@ -17,6 +17,10 @@ public sealed partial class WorkSessionController : ObservableObject
     private readonly AuthService _auth;
     private string? _storagePath;
     private string? _persistenceIdentity;
+    private AccountModels _models = AccountModels.Empty;
+    private string Identity => JsonSerializer.Serialize(new[] { _auth.BaseUrl, _auth.TenantId, _auth.CurrentUser?.UserId });
+    public AccountModels Models => _auth.IsAuthenticated && !_auth.IsGuestMode && _persistenceIdentity == Identity
+        ? _models : AccountModels.Empty;
 
     public ObservableCollection<AgentWorker> Workers { get; } = [];
     public ObservableCollection<AgentWorker> OnlineSessionWorkers { get; } = [];
@@ -35,14 +39,29 @@ public sealed partial class WorkSessionController : ObservableObject
         _auth = auth;
     }
 
+    public void ResetSession()
+    {
+        _storagePath = _persistenceIdentity = null;
+        _models = AccountModels.Empty;
+        ErrorMessage = null;
+        Sessions.Clear();
+        Workers.Clear();
+        OnlineSessionWorkers.Clear();
+        Tasks.Clear();
+        Workspaces.Clear();
+        ActivityMessages.Clear();
+    }
+
     public void ConfigurePersistence()
     {
-        var effectiveUser = _auth.CurrentUser?.UserId;
-        var identity = $"{_auth.BaseUrl}|{(string.IsNullOrWhiteSpace(effectiveUser) ? "guest" : effectiveUser)}";
+        var identity = Identity;
         if (_persistenceIdentity == identity) return;
 
         _persistenceIdentity = identity;
+        _models = AccountModels.Empty;
+        _storagePath = null;
         Sessions.Clear();
+        if (_auth.IsGuestMode || string.IsNullOrWhiteSpace(_auth.CurrentUser?.UserId)) return;
 
         var dir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -90,17 +109,28 @@ public sealed partial class WorkSessionController : ObservableObject
         try
         {
             ConfigurePersistence();
+            var identity = Identity;
+            var models = AccountModels.Empty;
 
-            var workersTask = _client.FetchAgentWorkersAsync(onlineOnly: false, ct);
-            var workspacesTask = _client.FetchCodebasesAsync(ct);
-            var tasksTask = _client.FetchTasksAsync(ct);
-            var messagesTask = _client.FetchMessagesAsync(100, ct);
+            var errors = new List<string>();
+            List<AgentWorker> workers = [];
+            List<Codebase> workspaces = [];
+            List<AgentTask> tasks = [];
+            List<MonitorMessage> messages = [];
 
-            await Task.WhenAll(workersTask, workspacesTask, tasksTask, messagesTask);
+            await Task.WhenAll(
+                Task.Run(async () => { try { models = await _client.FetchModelsAsync(ct); } catch (Exception ex) { lock (errors) errors.Add($"Models: {ex.Message}"); } }, ct),
+                Task.Run(async () => { try { workers = await _client.FetchAgentWorkersAsync(onlineOnly: false, ct); } catch (Exception ex) { lock (errors) errors.Add($"Workers: {ex.Message}"); } }, ct),
+                Task.Run(async () => { try { workspaces = await _client.FetchCodebasesAsync(ct); } catch (Exception ex) { lock (errors) errors.Add($"Workspaces: {ex.Message}"); } }, ct),
+                Task.Run(async () => { try { tasks = await _client.FetchTasksAsync(ct); } catch (Exception ex) { lock (errors) errors.Add($"Tasks: {ex.Message}"); } }, ct),
+                Task.Run(async () => { try { messages = await _client.FetchMessagesAsync(100, ct); } catch (Exception ex) { lock (errors) errors.Add($"Activity: {ex.Message}"); } }, ct)
+            );
 
+            if (ct.IsCancellationRequested || !_auth.IsAuthenticated || identity != Identity) return;
+            _models = models;
             Workers.Clear();
             OnlineSessionWorkers.Clear();
-            foreach (var w in workersTask.Result)
+            foreach (var w in workers)
             {
                 Workers.Add(w);
                 if (w.IsOnline && w.SupportsWorkSessions)
@@ -108,16 +138,16 @@ public sealed partial class WorkSessionController : ObservableObject
             }
 
             Workspaces.Clear();
-            foreach (var ws in workspacesTask.Result) Workspaces.Add(ws);
+            foreach (var ws in workspaces) Workspaces.Add(ws);
 
             Tasks.Clear();
-            foreach (var t in tasksTask.Result) Tasks.Add(t);
+            foreach (var t in tasks) Tasks.Add(t);
 
             ActivityMessages.Clear();
-            foreach (var m in messagesTask.Result) ActivityMessages.Add(m);
+            foreach (var m in messages) ActivityMessages.Add(m);
 
-            MergeServerTasksIntoSessions(tasksTask.Result);
-            ErrorMessage = null;
+            MergeServerTasksIntoSessions(tasks);
+            ErrorMessage = errors.Count > 0 ? string.Join(" | ", errors) : null;
         }
         catch (Exception ex)
         {
@@ -196,11 +226,10 @@ public sealed partial class WorkSessionController : ObservableObject
         if (changed) Persist();
     }
 
-    public async Task<WorkSession> StartSessionAsync(AgentWorker worker, Codebase workspace, string prompt, string model, CancellationToken ct = default)
+    public async Task<WorkSession> StartSessionAsync(AgentWorker worker, Codebase workspace, string prompt, WorkerModelOption model, CancellationToken ct = default)
     {
         var text = prompt.Trim();
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("Enter a prompt for the agent.");
-        if (string.IsNullOrWhiteSpace(model)) throw new InvalidOperationException("Choose a model before starting.");
 
         var session = new WorkSession
         {
@@ -209,7 +238,7 @@ public sealed partial class WorkSessionController : ObservableObject
             WorkspaceId = workspace.Id,
             WorkspaceName = workspace.Name,
             WorkspacePath = workspace.Path,
-            Model = model,
+            ModelOverride = model.IsDefault ? null : model.Id,
             Title = text.Length > 70 ? text[..70] : text
         };
 
@@ -231,7 +260,6 @@ public sealed partial class WorkSessionController : ObservableObject
     {
         var text = prompt.Trim();
         if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("Enter a message for the agent.");
-        if (string.IsNullOrWhiteSpace(session.Model)) throw new InvalidOperationException("Choose a model before sending.");
 
         if (session.IsRunning)
         {
@@ -239,6 +267,7 @@ public sealed partial class WorkSessionController : ObservableObject
             return;
         }
 
+        var model = Models.Resolve(session.ModelOverride);
         var turn = new WorkTurn { Prompt = text, Status = "pending" };
         var resumeId = session.Turns.Count == 0 ? null : (session.RemoteSessionId ?? session.ContextId);
         session.Turns.Add(turn);
@@ -251,11 +280,12 @@ public sealed partial class WorkSessionController : ObservableObject
                 text,
                 session.WorkerId,
                 session.WorkerName,
-                session.Model!,
+                model,
                 session.ContextId,
                 resumeId,
                 ct);
 
+            session.Model = model;
             turn.TaskId = created.Id;
             turn.Status = created.Status;
             if (!string.IsNullOrWhiteSpace(created.EffectiveSessionId))
@@ -288,7 +318,7 @@ public sealed partial class WorkSessionController : ObservableObject
         {
             await _client.SendInterventionAsync(session.WorkerId, text, ct);
         }
-        catch
+        catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed)
         {
             if (!string.IsNullOrWhiteSpace(session.WorkspaceId))
                 await _client.SendAgentMessageAsync(session.WorkspaceId, text, ct);
@@ -298,9 +328,9 @@ public sealed partial class WorkSessionController : ObservableObject
     /// <summary>
     /// Switch the model on a session at any time (including mid-turn / mid-steer).
     /// </summary>
-    public void SelectModel(WorkSession session, string modelId)
+    public void SelectModel(WorkSession session, WorkerModelOption model)
     {
-        session.Model = modelId;
+        session.ModelOverride = model.IsDefault ? null : model.Id;
         Persist();
     }
 
@@ -336,9 +366,6 @@ public sealed partial class WorkSessionController : ObservableObject
         if (last is null) return;
         await SendTurnAsync(session, last.Prompt, ct);
     }
-
-    public IReadOnlyList<WorkerModelOption> ModelsFor(WorkSession session)
-        => Workers.FirstOrDefault(w => w.WorkerId == session.WorkerId)?.ModelOptions ?? [];
 
     private void Persist()
     {

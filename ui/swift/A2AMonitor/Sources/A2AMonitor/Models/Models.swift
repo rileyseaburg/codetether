@@ -217,9 +217,27 @@ struct AgentTask: Identifiable, Codable, Hashable {
     private struct SessionMetadata: Decodable {
         let sessionId: String?
         let workerSessionId: String?
+        let contextId: String?
+        let targetWorkerId: String?
+        let targetAgentName: String?
+        let model: String?
         enum CodingKeys: String, CodingKey {
             case sessionId = "session_id"
             case workerSessionId = "worker_session_id"
+            case contextId = "context_id"
+            case targetWorkerId = "target_worker_id"
+            case targetAgentName = "target_agent_name"
+            case model
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            sessionId = try? c.decode(String.self, forKey: .sessionId)
+            workerSessionId = try? c.decode(String.self, forKey: .workerSessionId)
+            contextId = try? c.decode(String.self, forKey: .contextId)
+            targetWorkerId = try? c.decode(String.self, forKey: .targetWorkerId)
+            targetAgentName = try? c.decode(String.self, forKey: .targetAgentName)
+            model = try? c.decode(String.self, forKey: .model)
         }
     }
     private enum MetadataKeys: String, CodingKey { case metadata }
@@ -228,10 +246,18 @@ struct AgentTask: Identifiable, Codable, Hashable {
     var description: String
     var status: TaskStatus
     var priority: TaskPriority
+    var nextStep: String {
+        if status == .failed || error?.isEmpty == false { return "Review failure" }
+        if result?.isEmpty == false { return "Read result" }
+        if status == .working { return "Follow progress" }
+        if status == .pending { return "Awaiting start" }
+        return "View details"
+    }
     var codebaseId: String?
     var context: String?
     var result: String?
     var sessionId: String?
+    var metadata: [String: String]?
     var error: String?
     var createdAt: Date
     var updatedAt: Date?
@@ -243,6 +269,7 @@ struct AgentTask: Identifiable, Codable, Hashable {
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case sessionId = "session_id"
+        case metadata
         case error
     }
 
@@ -258,7 +285,7 @@ struct AgentTask: Identifiable, Codable, Hashable {
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
         description = try container.decodeIfPresent(String.self, forKey: .description)
             ?? legacy.decodeIfPresent(String.self, forKey: .description) ?? ""
-        status = try container.decodeIfPresent(TaskStatus.self, forKey: .status) ?? .pending
+        status = try container.decodeIfPresent(TaskStatus.self, forKey: .status) ?? .unknown
         let rawPriority = try container.decodeIfPresent(Int.self, forKey: .priority) ?? 0
         priority = TaskPriority(rawValue: rawPriority) ?? .normal
         codebaseId = try container.decodeIfPresent(String.self, forKey: .codebaseId)
@@ -266,6 +293,12 @@ struct AgentTask: Identifiable, Codable, Hashable {
         context = try container.decodeIfPresent(String.self, forKey: .context)
         result = try container.decodeIfPresent(String.self, forKey: .result)
         let metadata = try decoder.container(keyedBy: MetadataKeys.self).decodeIfPresent(SessionMetadata.self, forKey: .metadata)
+        var extractedMetadata: [String: String] = [:]
+        if let contextId = metadata?.contextId { extractedMetadata["context_id"] = contextId }
+        if let targetWorkerId = metadata?.targetWorkerId { extractedMetadata["target_worker_id"] = targetWorkerId }
+        if let targetAgentName = metadata?.targetAgentName { extractedMetadata["target_agent_name"] = targetAgentName }
+        if let model = metadata?.model { extractedMetadata["model"] = model }
+        self.metadata = extractedMetadata.isEmpty ? nil : extractedMetadata
         sessionId = try metadata?.workerSessionId
             ?? container.decodeIfPresent(String.self, forKey: .sessionId)
             ?? metadata?.sessionId
@@ -283,12 +316,14 @@ struct AgentTask: Identifiable, Codable, Hashable {
         self.codebaseId = codebaseId
         self.context = nil
         self.result = nil
+        self.metadata = nil
         self.createdAt = Date()
         self.updatedAt = nil
     }
 }
 
 enum TaskStatus: String, Codable, CaseIterable {
+    case unknown
     case pending
     case working
     case completed
@@ -303,11 +338,14 @@ enum TaskStatus: String, Codable, CaseIterable {
             self = exact
             return
         }
-        if raw == "running" {
-            self = .working
-            return
+        switch raw {
+        case "running": self = .working
+        case "queued", "assigned": self = .pending
+        case "timed_out", "error": self = .failed
+        case "canceled": self = .cancelled
+        case "succeeded": self = .completed
+        default: self = .unknown
         }
-        self = .pending
     }
 
     var color: String {
@@ -316,7 +354,7 @@ enum TaskStatus: String, Codable, CaseIterable {
         case .working: return "blue"
         case .completed: return "green"
         case .failed: return "red"
-        case .cancelled: return "gray"
+        case .cancelled, .unknown: return "gray"
         }
     }
 
@@ -327,6 +365,7 @@ enum TaskStatus: String, Codable, CaseIterable {
         case .completed: return "checkmark.circle.fill"
         case .failed: return "xmark.circle.fill"
         case .cancelled: return "nosign"
+        case .unknown: return "questionmark.circle"
         }
     }
 }

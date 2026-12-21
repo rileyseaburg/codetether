@@ -498,8 +498,31 @@ class A2AClient: ObservableObject {
     func fetchTasks() async throws -> [AgentTask] {
         let url = baseURL.appendingPathComponent("/v1/agent/tasks")
         let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        try checkHTTPResponse(response)
         return try jsonDecoder.decode([AgentTask].self, from: data)
+    }
+
+    // A detail sheet owns its stream independently of the agent monitor.
+    func followTask(workspace: String, taskID: String, update: ([String]) -> Void) async throws {
+        guard !workspace.isEmpty, workspace != ".", workspace != "..",
+              !workspace.contains("/"), !workspace.contains("\\") else { throw A2AError.invalidResponse }
+        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(workspace)/events")
+        var request = authenticatedRequest(for: url)
+        guard request.value(forHTTPHeaderField: "Authorization") != nil else { throw A2AError.invalidResponse }
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        try checkHTTPResponse(response)
+        guard response.mimeType == "text/event-stream" else { throw A2AError.invalidResponse }
+        try Task.checkCancellation()
+        update([])
+        var activity = TaskActivity(workspace: workspace, taskID: taskID)
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            if activity.read(line) { update(activity.items) }
+        }
     }
 
     func fetchTask(taskId: String) async throws -> AgentTask {
