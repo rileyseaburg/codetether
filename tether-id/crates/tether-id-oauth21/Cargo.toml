@@ -1,0 +1,16 @@
+[package]
+name = "tether-id-oauth21"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Secretless OAuth 2.1 SPIFFE client-assertion exchange and RFC 9449 DPoP signing/verification."
+
+[dependencies]
+base64.workspace = true
+ed25519-dalek.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tether-id-spiffe.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true

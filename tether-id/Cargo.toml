@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tether-id-spiffe",
+    "crates/tether-id-oauth21",
+    "crates/tether-id-scim",
+    "crates/tether-id-verify",
+    "crates/tether-id-http",
+    "crates/tether-id",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/codetether/tether-id"
+rust-version = "1.85"
+
+[workspace.dependencies]
+base64 = "0.22"
+ed25519-dalek = { version = "2.2", features = ["pkcs8", "rand_core"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+zeroize = { version = "1.9", features = ["derive"] }
+
+tether-id-spiffe = { path = "crates/tether-id-spiffe", version = "0.1.0" }
+tether-id-oauth21 = { path = "crates/tether-id-oauth21", version = "0.1.0" }
+tether-id-scim = { path = "crates/tether-id-scim", version = "0.1.0" }
+tether-id-verify = { path = "crates/tether-id-verify", version = "0.1.0" }
+tether-id-http = { path = "crates/tether-id-http", version = "0.1.0" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net", "io-util"] }

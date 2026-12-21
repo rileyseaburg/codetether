@@ -1,0 +1,21 @@
+[package]
+name = "tether-id"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Secretless agentic identity: SPIFFE/SPIRE JWT-SVIDs, OAuth 2.1 + DPoP, and SCIM 2.0 provisioning."
+
+[features]
+default = ["http"]
+http = ["dep:tether-id-http"]
+
+[dependencies]
+tether-id-http = { workspace = true, optional = true }
+tether-id-oauth21.workspace = true
+tether-id-scim.workspace = true
+tether-id-spiffe.workspace = true
+tether-id-verify.workspace = true
+
+[dev-dependencies]
+ed25519-dalek.workspace = true
+zeroize.workspace = true

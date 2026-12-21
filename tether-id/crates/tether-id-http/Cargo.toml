@@ -1,0 +1,21 @@
+[package]
+name = "tether-id-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Async reqwest/tokio HTTP adapters for tether-id: OAuth 2.1 jwt-spiffe + DPoP client, SCIM 2.0 client, and JWKS fetcher."
+
+[dependencies]
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tether-id-oauth21.workspace = true
+tether-id-scim.workspace = true
+tether-id-spiffe.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+ed25519-dalek.workspace = true
+tether-id-verify.workspace = true
