@@ -105,6 +105,7 @@ function supervise(apiCommand, apiArgs, uiCommand, uiArgs, options = {}) {
                 start(options.worker.command, [
                     'worker', '--server', origin, '--codebases', '.',
                     '--auto-approve', 'safe', '--name', options.worker.name,
+                    '--port', env.WORKER_PORT || env.CODETETHER_WORKER_PORT || '18889',
                 ], env, 'inherit');
             }
             ui = start(uiCommand, uiArgs, {
