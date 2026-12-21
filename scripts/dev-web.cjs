@@ -4,13 +4,13 @@ const path = require('node:path');
 const { lanAddress, availablePort } = require('./dev-network.cjs');
 
 async function main() {
-    const requested = Number(process.argv[2] || process.env.WEB_PORT || 3001);
+    const requested = Number(process.argv[2] || process.env.WEB_PORT || 3004);
     // Recheck immediately before launching: API initialization can take time.
     const port = await availablePort(requested);
     const url = `https://${lanAddress()}:${port}`;
     if (port !== requested) console.log(`Port ${requested} is busy; using ${port} for web.`);
     const child = spawn('npm', ['run', 'dev', '--', '--hostname', '0.0.0.0', '--port', String(port)], {
-        cwd: path.resolve(__dirname, '../web'),
+        cwd: path.resolve(__dirname, '../ui/web'),
         env: {
             ...process.env,
             NEXTAUTH_URL: url,
@@ -20,6 +20,8 @@ async function main() {
             ...(process.env.CODETETHER_DEV_API_URL ? {
                 NEXT_PUBLIC_API_URL: '/api/dev-backend',
                 API_URL: process.env.CODETETHER_DEV_API_URL,
+                A2A_SERVER_URL: process.env.CODETETHER_DEV_API_URL,
+                A2A_AGENT_URL: process.env.CODETETHER_DEV_API_URL,
                 A2A_API_BACKEND: process.env.CODETETHER_DEV_API_URL,
                 COGNITION_API_BACKEND: process.env.CODETETHER_DEV_API_URL,
             } : {}),

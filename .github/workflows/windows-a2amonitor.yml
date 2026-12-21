@@ -18,6 +18,24 @@ jobs:
         with:
           dotnet-version: '9.0.x'
 
+      - name: Check Windows task, replay and model contracts
+        run: dotnet run --project ui/windows/A2AMonitor/ContractTests
+
+      - name: Check Debug build and Windows UI reload inputs
+        working-directory: ui/windows/A2AMonitor/A2AMonitor
+        shell: pwsh
+        run: |
+          dotnet build -c Debug
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $files = dotnet watch --list
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($inputFile in 'App.xaml', 'MainWindow.xaml', 'MainWindow.xaml.cs', 'MainWindow.Tasks.cs', 'TaskDetails.xaml', 'TaskDetails.xaml.cs', 'Services/A2AClient.cs', 'Services/A2AClient.Tasks.cs', 'app.manifest', 'Assets/AppIcon.ico') {
+            if ($files -notcontains (Get-Item $inputFile).FullName) {
+              throw "Missing from dotnet watch: $inputFile"
+            }
+          }
+          if ($files -match '[\\/](bin|obj)[\\/]') { throw 'Watching build outputs' }
+
       - name: Restore & Publish WinUI 3 (win-x64 self-contained)
         working-directory: ui/windows/A2AMonitor
         run: |

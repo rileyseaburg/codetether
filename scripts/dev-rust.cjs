@@ -145,10 +145,19 @@ async function main() {
     }
     let worker;
     if (withWorker) {
-        const command = path.resolve(root, process.env.CODETETHER_RUST_BIN || 'codetether-agent/target/debug/codetether');
         const fs = require('node:fs');
-        try { fs.accessSync(command, fs.constants.X_OK); }
-        catch { throw new Error('Set CODETETHER_RUST_BIN to an executable CodeTether worker binary.'); }
+        const candidates = [
+            ...(process.env.CODETETHER_RUST_BIN ? [path.resolve(root, process.env.CODETETHER_RUST_BIN)] : []),
+            path.resolve(root, 'codetether-agent/target/debug/codetether'),
+            ...(process.env.PATH || '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, 'codetether')),
+        ];
+        const command = candidates.find(candidate => {
+            try { fs.accessSync(candidate, fs.constants.X_OK); return true; }
+            catch { return false; }
+        });
+        if (!command) {
+            throw new Error('Set CODETETHER_RUST_BIN to an executable CodeTether worker binary.');
+        }
         worker = { command, name: process.env.WORKER_NAME || 'local-worker' };
     }
     // Validate configuration before spending time compiling or opening the UI.
@@ -168,7 +177,7 @@ async function main() {
     });
     if (status) return status;
     return supervise(path.join(target, 'debug/codetether-api'), ['--listen', '127.0.0.1:0'],
-        process.execPath, [path.join(root, 'scripts/dev-web.cjs'), portArgs[0] || '3001'], {
+        process.execPath, [path.join(root, 'scripts/dev-web.cjs'), portArgs[0] || '3004'], {
             worker,
             env: { ...process.env, CODETETHER_POLICY_DATA_FILE: process.env.CODETETHER_POLICY_DATA_FILE || path.join(root, 'policies/data.json') },
         });

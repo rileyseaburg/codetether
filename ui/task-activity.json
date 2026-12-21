@@ -1,0 +1,17 @@
+[
+  {"event":"part.step-start","data":{"workspace_id":"work","task_id":"one"},"label":"Step started"},
+  {"event":"part.tool","data":{"workspace_id":"work","task_id":"one","tool_name":"search","status":"running"},"label":"Tool · search"},
+  {"event":"part.tool","data":{"workspace_id":"work","task_id":"one","tool_name":"build","status":"error"},"label":"Tool failed · build"},
+  {"event":"part.text","data":{"workspace_id":"work","task_id":"one","delta":"sample"},"label":"Output received"},
+  {"event":"part.step-finish","data":{"workspace_id":"work","task_id":"one"},"label":"Step finished"},
+  {"event":"text","data":{"workspace_id":"work","task_id":"one","content":"result"},"label":"Output received"},
+  {"event":"tool","data":{"task_id":"one","tool":"read"},"label":"Tool · read"},
+  {"event":"part.tool","data":{"workspace_id":"work","task_id":"two","tool_name":"other"},"label":null},
+  {"event":"part.text","data":{"workspace_id":"other","task_id":"one","text":"other"},"label":null},
+  {"event":"part.text","data":{"workspace_id":"work","session_id":"shared","text":"unbound"},"label":null},
+  {"event":"part.reasoning","data":{"workspace_id":"work","task_id":"one","text":"hidden"},"label":null},
+  {"event":"tool","data":{"task_id":"one","tool":"read","state":{"status":"failed"}},"label":"Tool failed · read"},
+  {"event":"message","data":{"task_id":"one","type":"error","content":"failure"},"label":"Error reported"},
+  {"event":"part.tool","data":{"task_id":"one","tool_name":"  "},"label":null},
+  {"event":"status","data":{"workspace_id":"work","task_id":"one","status":"completed"},"label":"Status changed"}
+]

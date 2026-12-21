@@ -1,0 +1,26 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Windows UI: Hot Reload C#",
+            "type": "process",
+            "command": "dotnet",
+            "args": ["watch"],
+            "options": {
+                "cwd": "${workspaceFolder}/ui/windows/A2AMonitor/A2AMonitor",
+                "env": { "DOTNET_WATCH_RESTART_ON_RUDE_EDIT": "1" }
+            },
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Windows UI: Restart on save (XAML and C#)",
+            "type": "process",
+            "command": "dotnet",
+            "args": ["watch", "--no-hot-reload"],
+            "options": {
+                "cwd": "${workspaceFolder}/ui/windows/A2AMonitor/A2AMonitor"
+            },
+            "problemMatcher": "$msCompile"
+        }
+    ]
+}

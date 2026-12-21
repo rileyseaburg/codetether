@@ -13,7 +13,7 @@ DOCKER_REGISTRY ?= us-central1-docker.pkg.dev/spotlessbinco/codetether
 OCI_REGISTRY = us-central1-docker.pkg.dev/spotlessbinco/codetether
 PORT ?= 8001
 MARKETING_PORT ?= 3001
-WEB_PORT ?= $(MARKETING_PORT)
+WEB_PORT ?= 3004
 WORKER_PORT ?= 8010
 CHART_PATH = chart/a2a-server
 CHART_VERSION ?= 1.4.2
@@ -265,7 +265,7 @@ help: ## Show this help message
 	@echo "  DOCKER_TAG      - Docker image tag (default: v$(CODETETHER_VERSION))"
 	@echo "  NAMESPACE       - Kubernetes namespace (default: a2a-server)"
 	@echo "  CHART_VERSION   - Helm chart version (default: $(CHART_VERSION))"
-	@echo "  WEB_PORT        - Web development port (default: 3001; MARKETING_PORT remains supported)"
+	@echo "  WEB_PORT        - Web development port (default: 3004)"
 	@echo "  WEB_IMAGE_NAME  - Web image repository name (default: codetether-marketing)"
 	@echo "  VALUES_FILE     - Path to Helm values file"
 	@echo "  DEBUG           - Enable debug output for deployments"
@@ -305,7 +305,7 @@ docker-build: models-build ## Build Docker image (API server only)
 
 .PHONY: docker-build-web
 docker-build-web: ## Build web application Docker image
-	docker build -t $(WEB_IMAGE_NAME):$(DOCKER_TAG) ./web --network=host
+	docker build -t $(WEB_IMAGE_NAME):$(DOCKER_TAG) ./ui/web --network=host
 
 .PHONY: docker-build-docs
 docker-build-docs: ## Build docs site Docker image
@@ -468,7 +468,7 @@ install: ## Install Python dependencies
 .PHONY: install-dev
 install-dev: ## Install development dependencies
 	pip install -r requirements.txt -r requirements-test.txt
-	(cd web && npm install)
+	(cd ui/web && npm install)
 
 .PHONY: test
 test: ## Run tests
@@ -514,8 +514,10 @@ dev-migrate: ## Apply pending database migrations with the native Rust runner
 	./scripts/migrate
 
 .PHONY: dev-web
-dev-web: ## Run only the web UI using web/.env.local backend settings
+dev-web: ## Run only the web UI from ui/web using its .env.local backend settings
 	node scripts/dev-web.cjs $(WEB_PORT)
+
+include ui/windows/A2AMonitor/remote.mk
 
 .PHONY: run
 run: ## Build and run the Rust API locally (no UI)
@@ -1075,7 +1077,7 @@ codetether-deploy: ## Deploy CodeTether with values file (auto-recovers from stu
 
 .PHONY: codetether-build-web
 codetether-build-web: ## Build and push web application
-	cd web && docker build -t $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):latest -t $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):$(CHART_VERSION) .
+	cd ui/web && docker build -t $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):latest -t $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):$(CHART_VERSION) .
 	docker push $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):latest
 	docker push $(OCI_REGISTRY)/$(WEB_IMAGE_NAME):$(CHART_VERSION)
 
