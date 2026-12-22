@@ -8508,7 +8508,11 @@ fn exercise_executable_service(mode: &str) {
     if recovery {
         setup.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('blocked-recovery','cron-tenant','Blocked','Blocked','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('blocked-recovery-run','blocked-recovery','cron-tenant','running','2000-01-01',60);").unwrap();
     }
-    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if events {"Event background worker halted: Forbidden"} else if ralph {"Ralph background worker halted: Forbidden"} else if billing {"Billing inbox worker halted: Forbidden"} else if funnel {"Funnel snapshot worker halted: Forbidden"} else if reconcile {"Cron reconciliation worker halted: Forbidden"} else if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else if cronjobs {"Cronjob background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
+    // Credential rejection is logged before the background worker reports its halt.
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let next_log = || receive.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+    assert_eq!(next_log(), "auth_reject: keycloak_verify=Claims(Expiration)");
+    assert_eq!(next_log(),if events {"Event background worker halted: Forbidden"} else if ralph {"Ralph background worker halted: Forbidden"} else if billing {"Billing inbox worker halted: Forbidden"} else if funnel {"Funnel snapshot worker halted: Forbidden"} else if reconcile {"Cron reconciliation worker halted: Forbidden"} else if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else if cronjobs {"Cronjob background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
     assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if reconcile || funnel || billing {"0"} else if health || recovery || ralph {"2"} else {"1"}));
     if recovery {
         assert_eq!(setup.query("SELECT status FROM tasks WHERE id='blocked-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
