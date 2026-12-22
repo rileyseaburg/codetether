@@ -29,7 +29,9 @@ jobs:
           set -euo pipefail
           test -n "${REGISTRY_USERNAME:-}"
           test -n "${REGISTRY_PASSWORD:-}"
-          docker_config="${DOCKER_CONFIG:-$HOME/.docker}"
+          docker_config="/tmp/.docker"
+          export DOCKER_CONFIG="$docker_config"
+          echo "DOCKER_CONFIG=$docker_config" >> "$GITHUB_ENV"
           install -d -m 0700 "$docker_config"
           registry_auth="$(
             printf '%s:%s' "$REGISTRY_USERNAME" "$REGISTRY_PASSWORD" \
