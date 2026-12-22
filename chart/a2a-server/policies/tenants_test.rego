@@ -5,6 +5,30 @@ package tenants_test
 import rego.v1
 
 import data.tenants
+import data.access
+
+# A workload admin operates only inside its durable tenant binding.
+workload := {"user_id": "spiffe://example.org/worker", "roles": ["a2a-admin"], "tenant_id": "one", "auth_source": "spiffe"}
+
+test_spiffe_worker_bound_tenant_allowed if {
+    access.allow with input as {"user": workload, "action": "workers:read", "resource": {"tenant_id": "one"}}
+}
+
+test_spiffe_admin_cannot_cross_tenants if {
+    every role in ["admin", "a2a-admin"] {
+        user := object.union(workload, {"roles": [role]})
+        not access.allow with input as {"user": user, "action": "workers:read", "resource": {"tenant_id": "two"}}
+        not tenants.allow_mutation with input as {"user": user, "action": "tasks:write", "resource": {"tenant_id": "two"}}
+    }
+}
+
+test_spiffe_worker_requires_tenant_context if {
+    every invalid in [{}, {"tenant_id": null}, {"tenant_id": ""}, {"tenant_id": " "}] {
+        user := object.union(object.remove(workload, ["tenant_id"]), invalid)
+        not access.allow with input as {"user": user, "action": "tasks:read", "resource": {"tenant_id": "one"}}
+        not access.allow with input as {"user": workload, "action": "tasks:read", "resource": invalid}
+    }
+}
 
 # ── Test data ────────────────────────────────────────────────────
 

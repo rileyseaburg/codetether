@@ -1,7 +1,67 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { supervise, probeApi, workerRelay, spireCredentials } = require('../scripts/dev-rust.cjs');
+const { readFile, stat } = require('node:fs/promises');
+const { supervise, probeApi, workerRelay, spireCredentials, withSpireBundle } = require('../scripts/dev-rust.cjs');
+
+test('local SPIRE returns a bundle accepted by the native API verifier', {
+    skip: process.env.CODETETHER_TEST_SPIRE !== '1',
+}, async () => {
+    const checker = require('node:path').resolve(process.env.CARGO_TARGET_DIR || 'rust-api/target',
+        'debug/codetether-svid-check');
+    await withSpireBundle(process.env, checker, async (api, credentials) => {
+        assert.notEqual(api.SPIFFE_BUNDLE_FILE, process.env.SPIFFE_BUNDLE_FILE);
+        assert.ok((await stat(api.SPIFFE_BUNDLE_FILE)).size > 0);
+        assert.ok(await credentials());
+    });
+});
+
+test('SPIRE refresh publishes only verified keys for the configured domain before handing out an SVID', async () => {
+    let now = 1000, kid = 'first', reject = false, use;
+    const env = { SPIFFE_EXPECTED_ID: 'spiffe://test/worker', SPIFFE_AUDIENCE: 'local',
+        SPIRE_AGENT_BIN: 'agent', SPIRE_AGENT_SOCKET: '/socket', CODETETHER_WORKER_ID: 'worker',
+        SPIFFE_TRUST_DOMAIN: 'test', SPIFFE_BUNDLE_VALID_UNTIL: '2000', SPIFFE_BUNDLE_FILE: '/pinned' };
+    const encode = value => Buffer.from(JSON.stringify(value)).toString('base64');
+    const bundle = id => encode({ keys: [{ kty: 'RSA', kid: id, n: 'public', e: 'AQAB', use }] });
+    const readKeys = async file => JSON.parse(await readFile(file, 'utf8')).keys;
+    const run = async (cmd, args, options) => {
+        if (cmd === 'agent') {
+            const svid = 'test.' + encode({ exp: now + 300 }) + '.test';
+            return { stdout: JSON.stringify([{ svids: [{ spiffe_id: env.SPIFFE_EXPECTED_ID, svid }] },
+                { bundles: { 'spiffe://other': bundle('foreign'), 'spiffe://test': bundle(kid) } }]) };
+        }
+        assert.equal(cmd, 'checker');
+        assert.deepEqual(args, []);
+        assert.ok(options.env.SVID);
+        assert.equal(options.env.SPIFFE_BUNDLE_VALID_UNTIL, '2000');
+        assert.equal((await readKeys(options.env.SPIFFE_BUNDLE_FILE))[0].kid, kid);
+        if (reject) throw new Error('invalid signature');
+    };
+    let file;
+    const pinned = env.SPIFFE_BUNDLE_FILE;
+    await withSpireBundle(env, 'checker', async (api, credentials) => {
+        file = api.SPIFFE_BUNDLE_FILE;
+        assert.notEqual(file, pinned);
+        assert.equal(api.SVID, undefined);
+        assert.deepEqual(await readKeys(file), [{ kty: 'RSA', kid, n: 'public', e: 'AQAB', use: 'jwt-svid' }]);
+        const first = await credentials();
+        now += 250;
+        kid = 'second';
+        reject = true;
+        await assert.rejects(credentials());
+        assert.equal((await readKeys(file))[0].kid, 'first');
+        reject = false;
+        use = 'sig';
+        await assert.rejects(credentials());
+        use = undefined;
+        assert.notEqual(await credentials(), first);
+        assert.deepEqual((await readKeys(file)).map(key => key.kid), ['second']);
+    }, run, () => now);
+    assert.equal(env.SPIFFE_BUNDLE_FILE, pinned);
+    await assert.rejects(stat(file), { code: 'ENOENT' });
+    await assert.rejects(withSpireBundle({ ...env, SPIFFE_TRUST_DOMAIN: 'missing' }, 'checker',
+        () => assert.fail('started without trusted domain'), run, () => now), /SPIRE/);
+});
 
 test('SPIRE selects only the bound identity, refreshes before expiry and fails closed', async () => {
     let now = 1000;

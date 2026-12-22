@@ -3,12 +3,51 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const http = require('node:http');
+const files = require('node:fs/promises');
 const root = path.resolve(__dirname, '..');
+
+// Only the explicitly trusted Workload API can supply a development JWT bundle.
+// Keep the operator's pinned file intact, including for other running APIs.
+async function withSpireBundle(env, checker, start, run, clock) {
+    const dir = await files.mkdtemp(path.join(require('node:os').tmpdir(), 'codetether-spire-'));
+    const api = { ...env, SPIFFE_BUNDLE_FILE: path.join(dir, 'bundle.json') };
+    try {
+        const credentials = spireCredentials(api, run, clock, checker);
+        try {
+            await credentials();
+        } catch {
+            throw new Error('Unable to verify the SPIRE JWT bundle and worker identity before API startup.');
+        }
+        return await start(api, credentials);
+    } finally {
+        await files.rm(dir, { recursive: true, force: true });
+    }
+}
+
+async function rotateBundle(env, entries, token, checker, run) {
+    const domain = 'spiffe://' + env.SPIFFE_TRUST_DOMAIN;
+    const matches = entries.filter(entry => Object.hasOwn(entry.bundles || {}, domain));
+    if (matches.length !== 1 || !env.SPIFFE_EXPECTED_ID.startsWith(domain + '/'))
+        throw new Error('Missing or ambiguous SPIRE trust domain');
+    const encoded = matches[0].bundles[domain];
+    const { keys } = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+    // SPIRE's JWT-only endpoint omits use. Never reinterpret a key with another purpose.
+    for (const key of keys) {
+        if (key.use === undefined) key.use = 'jwt-svid';
+        if (key.use !== 'jwt-svid') throw new Error('Unexpected SPIRE key purpose');
+    }
+    const next = env.SPIFFE_BUNDLE_FILE + '.next';
+    await files.writeFile(next, JSON.stringify({ keys }), { mode: 0o600 });
+    const { SPIFFE_TRUST_DOMAIN, SPIFFE_EXPECTED_ID, SPIFFE_AUDIENCE, SPIFFE_BUNDLE_VALID_UNTIL, SPIFFE_ISSUER } = env;
+    await run(checker, [], { timeout: 8000, env: { SPIFFE_TRUST_DOMAIN, SPIFFE_EXPECTED_ID,
+        SPIFFE_AUDIENCE, SPIFFE_BUNDLE_VALID_UNTIL, SPIFFE_ISSUER, SPIFFE_BUNDLE_FILE: next, SVID: token } });
+    await files.rename(next, env.SPIFFE_BUNDLE_FILE);
+}
 
 // The worker CLI accepts a single bearer at startup. Keep short-lived JWT-SVIDs
 // in the supervisor and refresh on demand without interrupting running tasks.
 function spireCredentials(env, run = require('node:util').promisify(require('node:child_process').execFile),
-    clock = () => Date.now() / 1000) {
+    clock = () => Date.now() / 1000, checker) {
     for (const key of ['SPIRE_AGENT_BIN', 'SPIRE_AGENT_SOCKET', 'SPIFFE_EXPECTED_ID',
         'SPIFFE_AUDIENCE', 'CODETETHER_WORKER_ID', 'SPIFFE_BUNDLE_FILE']) {
         if (!env[key]) throw new Error('Missing development worker setting: ' + key);
@@ -16,14 +55,17 @@ function spireCredentials(env, run = require('node:util').promisify(require('nod
     let current, expires = 0, pending;
     async function refresh() {
         const { stdout } = await run(env.SPIRE_AGENT_BIN, ['api', 'fetch', 'jwt',
-            '-socketPath', env.SPIRE_AGENT_SOCKET, '-audience', env.SPIFFE_AUDIENCE, '-output', 'json'],
+            '-socketPath', env.SPIRE_AGENT_SOCKET, '-audience', env.SPIFFE_AUDIENCE,
+            '-spiffeID', env.SPIFFE_EXPECTED_ID, '-output', 'json'],
             { timeout: 8000, encoding: 'utf8', env: { PATH: env.PATH } });
-        const token = [JSON.parse(stdout)].flat().flatMap(entry => entry.svids || [])
+        const entries = [JSON.parse(stdout)].flat();
+        const token = entries.flatMap(entry => entry.svids || [])
             .find(s => s.spiffe_id === env.SPIFFE_EXPECTED_ID)?.svid;
         if (!token) throw new Error('No matching workload identity');
         // The API verifies the signature, audience and binding. exp only controls caching.
         const { exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
         if (!Number.isSafeInteger(exp) || exp <= clock()) throw new Error('Expired workload identity');
+        if (checker) await rotateBundle(env, entries, token, checker, run);
         current = token;
         expires = exp;
         return token;
@@ -228,6 +270,7 @@ async function main() {
         throw new Error('Usage: node scripts/dev-rust.cjs [UI_PORT] [--with-worker]');
     }
     let worker;
+    const managedBundle = withWorker && process.env.CODETETHER_DEV_SPIRE_BUNDLE === '1';
     if (withWorker) {
         const fs = require('node:fs');
         const candidates = [
@@ -243,7 +286,7 @@ async function main() {
             throw new Error('Set CODETETHER_RUST_BIN to an executable CodeTether worker binary.');
         }
         worker = { command, name: process.env.WORKER_NAME || 'local-worker' };
-        if (process.env.SPIRE_AGENT_SOCKET || process.env.SPIRE_AGENT_BIN) {
+        if (!managedBundle && (process.env.SPIRE_AGENT_SOCKET || process.env.SPIRE_AGENT_BIN)) {
             worker.credentials = spireCredentials(process.env);
         }
     }
@@ -257,18 +300,19 @@ async function main() {
     }
     const target = path.resolve(root, process.env.CARGO_TARGET_DIR || 'rust-api/target');
     const status = await new Promise(resolve => {
-        const build = spawn('cargo', ['build', '--manifest-path', 'rust-api/Cargo.toml', '--locked', '--offline', '--target-dir', target, '--bin', 'codetether-api'],
+        const build = spawn('cargo', ['build', '--manifest-path', 'rust-api/Cargo.toml', '--locked', '--offline',
+            '--target-dir', target, '--bin', 'codetether-api', ...(managedBundle ? ['--bin', 'codetether-svid-check'] : [])],
             { cwd: root, stdio: 'inherit' });
         build.once('error', () => resolve(1));
         build.once('close', code => resolve(code ?? 1));
     });
     if (status) return status;
-    return supervise(path.join(target, 'debug/codetether-api'), ['--listen', '127.0.0.1:0'],
-        process.execPath, [path.join(root, 'scripts/dev-web.cjs'), portArgs[0] || '3004'], {
-            worker,
-            env: { ...process.env, CODETETHER_POLICY_DATA_FILE: process.env.CODETETHER_POLICY_DATA_FILE || path.join(root, 'policies/data.json') },
-        });
+    const env = { ...process.env, CODETETHER_POLICY_DATA_FILE: process.env.CODETETHER_POLICY_DATA_FILE || path.join(root, 'policies/data.json') };
+    const start = (api, credentials) => supervise(path.join(target, 'debug/codetether-api'), ['--listen', '127.0.0.1:0'],
+        process.execPath, [path.join(root, 'scripts/dev-web.cjs'), portArgs[0] || '3004'],
+        { worker: credentials ? { ...worker, credentials } : worker, env: api });
+    return managedBundle ? withSpireBundle(env, path.join(target, 'debug/codetether-svid-check'), start) : start(env);
 }
-module.exports = { supervise, probeApi, spireCredentials, workerRelay };
+module.exports = { supervise, probeApi, spireCredentials, workerRelay, withSpireBundle };
 if (require.main === module) main().then(code => { process.exitCode = code; })
     .catch(error => { console.error(error.message); process.exitCode = 1; });

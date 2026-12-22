@@ -1007,6 +1007,20 @@ Use `make dev-with-worker` to include an existing Rust worker binary, or `make r
 
 For a local SPIRE worker, configure the API trust bundle and audience described below. In the root `.env`, set `SPIRE_AGENT_BIN` to the spire-agent executable and `SPIRE_AGENT_SOCKET` to its Workload API socket. Set `SPIFFE_EXPECTED_ID` to the exact SPIFFE URI bound to the worker, `CODETETHER_WORKER_ID` to its registered ID and `WORKER_NAME` to its registered name. The launcher uses a private loopback relay to refresh short-lived JWT-SVIDs for the worker. The UI still targets the bound API directly.
 
+If you trust the local SPIRE agent to supply verification keys, set
+`CODETETHER_DEV_SPIRE_BUNDLE=1` in the root `.env` for `make dev-with-worker` or
+`make run-all`. The launcher selects the JWT bundle for `SPIFFE_TRUST_DOMAIN`
+from that socket and verifies the expected worker's SVID with
+`codetether-svid-check` before starting the API and on each SVID refresh.
+It atomically replaces a private, per-run bundle only after verification succeeds.
+The operator's `SPIFFE_BUNDLE_FILE` stays untouched and `SPIFFE_BUNDLE_VALID_UNTIL`
+still limits trust. Without this option, rotate the configured file when SPIRE
+changes signing keys. A stale file can cause 401s even with a fresh JWT-SVID.
+
+With the debug verifier installed under the API target directory, run
+`CODETETHER_TEST_SPIRE=1 node --env-file=.env --test --test-name-pattern='local SPIRE' tests/dev-rust.test.cjs`
+from the repository root to check the socket and verifier without starting a worker.
+
 Check the launcher for HTTP 200 on both worker registration and the task stream. A connected worker can still be idle when **Stop all sessions** is active in Dashboard → Admin. Restarting the worker preserves that tenant-wide setting.
 
 For the API alone, run `make run` (loopback port 8001 by default) or
@@ -1233,7 +1247,7 @@ is no legacy shared-token or path-derived authority fallback.
 Worker stream deadlines cannot outlive either the signed token or bundle
 snapshot. Existing stream registration checks still apply; authority bindings
 are resolved per new request, not continuously reauthorized on an open stream.
-Other signing algorithms, automatic SPIRE bundle acquisition, transport security, and identity
+Other signing algorithms, automatic SPIRE bundle acquisition outside the development launcher, transport security, and identity
 provisioning remain required work before replacing the Python SPIFFE path.
 
 ### Queue run inspection
