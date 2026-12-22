@@ -561,6 +561,9 @@ class MonitorViewModel: ObservableObject {
 
     @Published private(set) var lastSubmittedTaskId: String?
     func createTask(codebase: Codebase, title: String, description: String, priority: TaskPriority, context: String?, agentType: String = "build", model: String? = nil) async throws {
+        let workerName = codebase.workerId.flatMap { id in
+            agentWorkers.first { $0.workerId == id }?.name
+        }
         let task = try await client.createTask(
             codebaseId: codebase.id,
             title: title,
@@ -569,10 +572,40 @@ class MonitorViewModel: ObservableObject {
             context: context,
             agentType: agentType,
             targetWorkerId: codebase.workerId,
-            model: model
+            model: model,
+            targetAgentName: workerName
         )
         tasks.insert(task, at: 0)
         lastSubmittedTaskId = task.id
+    }
+
+    /// Creates a new task with the same routing/prompt as a failed or cancelled task,
+    /// preserving the original task record for auditability.
+    func retryTask(_ task: AgentTask) async throws -> AgentTask {
+        guard let codebaseId = task.codebaseId, !codebaseId.isEmpty else {
+            throw A2AError.invalidResponse
+        }
+        let codebase = codebases.first { $0.id == codebaseId }
+        let workerId = task.metadata?["target_worker_id"] ?? codebase?.workerId
+        let workerName = task.metadata?["target_agent_name"]
+            ?? workerId.flatMap { id in agentWorkers.first { $0.workerId == id }?.name }
+        let model = task.metadata?["model"]
+        let created = try await client.createTask(
+            codebaseId: codebaseId,
+            title: task.title,
+            description: task.description.isEmpty ? task.title : task.description,
+            priority: task.priority,
+            context: task.metadata?["context"] ?? task.context,
+            agentType: task.metadata?["agent_type"] ?? "build",
+            targetWorkerId: workerId,
+            model: model,
+            targetAgentName: workerName,
+            resumeSessionId: task.sessionId,
+            contextId: task.metadata?["context_id"]
+        )
+        tasks.insert(created, at: 0)
+        lastSubmittedTaskId = created.id
+        return created
     }
 
     func refreshTask(taskId: String) async throws {
@@ -596,7 +629,7 @@ class MonitorViewModel: ObservableObject {
 
     var filteredTasks: [AgentTask] {
         guard let filter = taskFilter else { return tasks }
-        return tasks.filter { $0.status == filter }
+        return tasks.filter { $0.effectiveStatus == filter }
     }
 
     // MARK: - Agent Output

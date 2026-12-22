@@ -50,7 +50,7 @@ struct TasksView: View {
                             viewModel.taskFilter = nil
                         }
                         ForEach(TaskStatus.allCases, id: \.self) { status in
-                            let count = viewModel.tasks.filter { $0.status == status }.count
+                            let count = viewModel.tasks.filter { $0.effectiveStatus == status }.count
                             FilterChip(title: "\(status.rawValue.capitalized) · \(count)", isSelected: viewModel.taskFilter == status) {
                                 viewModel.taskFilter = status
                             }
@@ -101,6 +101,14 @@ struct TasksView: View {
         .background(Color.clear)
         .navigationTitle("Tasks")
         .searchable(text: $search, prompt: "Search tasks, IDs or workspaces")
+        .task {
+            if viewModel.tasks.isEmpty || viewModel.codebases.isEmpty {
+                await viewModel.refreshData()
+            }
+            if viewModel.agentWorkers.isEmpty {
+                await viewModel.loadAgentWorkers()
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -173,7 +181,7 @@ struct TasksView: View {
     
     @ViewBuilder
     private func taskCard(for task: AgentTask) -> some View {
-        let canCancel = task.status == .pending || task.status == .working
+        let canCancel = task.effectiveStatus == .pending || task.effectiveStatus == .working
         
         TaskCard(
             task: task,
@@ -220,6 +228,26 @@ struct CreateTaskSheet: View {
     @State private var errorMessage: String?
     @State private var selectedAgentType: String = "build"
     @State private var selectedModel = ""
+    @State private var showingModelPicker = false
+
+    private var selectedCodebase: Codebase? {
+        viewModel.codebases.first { $0.id == selectedCodebaseId }
+    }
+
+    private var availableModels: [WorkerModelOption] {
+        guard let workerId = selectedCodebase?.workerId,
+              let worker = viewModel.agentWorkers.first(where: { $0.workerId == workerId }) else {
+            return []
+        }
+        return worker.modelOptions
+    }
+
+    private var selectedModelLabel: String {
+        if let option = availableModels.first(where: { $0.id == selectedModel }) {
+            return "\(option.name) (\(option.providerName))"
+        }
+        return selectedModel.isEmpty ? "Choose advertised model…" : selectedModel
+    }
     
     var body: some View {
         NavigationStack {
@@ -310,21 +338,57 @@ struct CreateTaskSheet: View {
                         .padding(.horizontal)
                         
                         // Agent Type
-                        Section("Agent Type") {
-                            Picker("Select Agent Type", selection: $selectedAgentType) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Agent Type")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundColor(Color.liquidGlass.textSecondary)
+
+                            Picker("Agent Type", selection: $selectedAgentType) {
                                 Text("Build").tag("build")
                                 Text("Plan").tag("plan")
                                 Text("General").tag("general")
                                 Text("Explore").tag("explore")
                             }
+                            .pickerStyle(.segmented)
                         }
-                        
-                        GlassTextField(
-                            title: "Model (Optional)",
-                            placeholder: "provider/model; blank uses automatic selection",
-                            text: $selectedModel
-                        )
-                        .accessibilityIdentifier("tasks.model")
+                        .padding(.horizontal)
+
+                        // Model Picker (uses advertised worker models per APP_API_CONTRACT)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Model")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundColor(Color.liquidGlass.textSecondary)
+
+                            if !availableModels.isEmpty {
+                                Button {
+                                    showingModelPicker = true
+                                } label: {
+                                    HStack {
+                                        Text(selectedModelLabel)
+                                            .foregroundColor(selectedModel.isEmpty ? .white.opacity(0.6) : .white)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption)
+                                            .foregroundColor(.white.opacity(0.6))
+                                    }
+                                    .padding(14)
+                                    .background(Color.white.opacity(0.1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("tasks.model")
+                            } else {
+                                GlassTextField(
+                                    title: "Model (Optional)",
+                                    placeholder: "provider/model (no advertised worker models loaded)",
+                                    text: $selectedModel
+                                )
+                                .accessibilityIdentifier("tasks.model")
+                            }
+                        }
                         .padding(.horizontal)
 
                         // Context
@@ -361,6 +425,19 @@ struct CreateTaskSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayModeInline()
             #endif
+            .onChange(of: selectedCodebaseId) { _, _ in
+                if let preferred = WorkerModelOption.preferredID(in: availableModels) {
+                    selectedModel = preferred
+                }
+            }
+            .sheet(isPresented: $showingModelPicker) {
+                WorkerModelPicker(models: availableModels, selection: $selectedModel)
+            }
+            .task {
+                if viewModel.agentWorkers.isEmpty {
+                    await viewModel.loadAgentWorkers()
+                }
+            }
         }
     }
     

@@ -88,11 +88,25 @@ final class WorkSessionController: ObservableObject {
                 (remoteSessionId != nil && s.remoteSessionId == remoteSessionId) ||
                 (contextId != nil && s.contextId == contextId)
             }) {
+                let effective = task.effectiveStatus
                 if let tIdx = sessions[idx].turns.firstIndex(where: { $0.taskId == task.id }) {
-                    let hasError = !(task.error?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                    sessions[idx].turns[tIdx].status = task.status == .completed && hasError ? .failed : task.status
+                    sessions[idx].turns[tIdx].status = effective
                     if let result = task.result { sessions[idx].turns[tIdx].response = result }
                     if let err = task.error { sessions[idx].turns[tIdx].error = err }
+                    if let remoteSessionId { sessions[idx].remoteSessionId = remoteSessionId }
+                    changed = true
+                } else {
+                    // Append remote follow-up turns created on Web or Windows into this session.
+                    sessions[idx].turns.append(
+                        WorkTurn(
+                            id: UUID(),
+                            prompt: task.description.isEmpty ? task.title : task.description,
+                            taskId: task.id,
+                            status: effective,
+                            response: task.result,
+                            error: task.error
+                        )
+                    )
                     if let remoteSessionId { sessions[idx].remoteSessionId = remoteSessionId }
                     changed = true
                 }
@@ -219,7 +233,8 @@ final class WorkSessionController: ObservableObject {
         }
 
         let current = sessions[index]
-        if let lastTurnIndex = sessions[index].turns.indices.last {
+        let turnIndex = sessions[index].turns.indices.last
+        if let lastTurnIndex = turnIndex {
             var existing = sessions[index].turns[lastTurnIndex].steers ?? []
             existing.append(text)
             sessions[index].turns[lastTurnIndex].steers = existing
@@ -227,11 +242,24 @@ final class WorkSessionController: ObservableObject {
         }
 
         // Send live intervention to the worker; if the intervention endpoint rejects it,
-        // also try sending directly to the workspace message endpoint so steering never silently drops.
+        // try the workspace message endpoint. If both fail, roll back and surface the error.
         do {
             try await client.sendIntervention(agentId: current.workerId, message: text)
         } catch {
-            _ = try? await client.sendAgentMessage(codebaseId: current.workspaceId, message: text)
+            do {
+                _ = try await client.sendAgentMessage(codebaseId: current.workspaceId, message: text)
+            } catch {
+                if let i = sessions.firstIndex(where: { $0.id == id }),
+                   let lastTurnIndex = turnIndex,
+                   lastTurnIndex < sessions[i].turns.count,
+                   var existing = sessions[i].turns[lastTurnIndex].steers,
+                   let match = existing.lastIndex(of: text) {
+                    existing.remove(at: match)
+                    sessions[i].turns[lastTurnIndex].steers = existing.isEmpty ? nil : existing
+                    persist()
+                }
+                throw error
+            }
         }
     }
 

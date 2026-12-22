@@ -1,7 +1,14 @@
 import Foundation
 import Combine
 
-/// A2A Server API Client with SSE support and authentication
+/// A2A Server API Client with SSE support and authentication.
+///
+/// Every request URL is built with `APIPath` (dynamic IDs percent-encoded as single segments,
+/// no force-unwrapped components) and sent through `send`, which:
+/// - attaches credentials through `AuthService.authorize` (Bearer, or DPoP + proof for bound tokens),
+/// - never follows redirects (the session and streaming delegates refuse them),
+/// - refreshes the token once and retries once on HTTP 401, rebuilding the request so the
+///   original method, headers and body are preserved.
 @MainActor
 class A2AClient: ObservableObject {
     @Published var isConnected = false
@@ -9,6 +16,7 @@ class A2AClient: ObservableObject {
 
     private var baseURL: URL
     private var eventSourceTask: URLSessionDataTask?
+    private var streamStartTask: Task<Void, Never>?
     private var session: URLSession
     private var cancellables = Set<AnyCancellable>()
 
@@ -41,49 +49,109 @@ class A2AClient: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     private var sseSession: URLSession?
     private var agentEventsSession: URLSession?
+    /// Set when the monitor stream was refused with 401 so the next connect refreshes first.
+    private var streamRequiresRefresh = false
 
     /// Reusable ISO8601 formatter for outgoing timestamps (avoids per-call allocation).
     private static let iso8601Output = ISO8601DateFormatter()
+    private static let eventStreamAccept = "text/event-stream"
 
-    init(baseURL: String = "https://api.codetether.run", session: URLSession? = nil) {
-        self.baseURL = URL(string: baseURL) ?? URL(string: "https://api.codetether.run")!
-
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 300
-        self.session = session ?? URLSession(configuration: config)
+    /// - Parameters:
+    ///   - baseURL: API base URL. Unsafe (non-loopback http) or malformed URLs resolve to the
+    ///     recommended server instead.
+    ///   - session: injected for mocked-local tests; defaults to an ephemeral session that never
+    ///     follows redirects.
+    init(baseURL: String = ServerEndpoint.recommended.url, session: URLSession? = nil) {
+        self.baseURL = ServerEndpoint.validatedBaseURL(baseURL) ?? ServerEndpoint.recommendedBaseURL
+        self.session = session ?? NetworkSession.make()
     }
 
+    /// Unsafe or malformed URLs are ignored so the previously configured server stays selected.
     func updateBaseURL(_ url: String) {
-        if let newURL = URL(string: url), let scheme = newURL.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+        if let newURL = ServerEndpoint.validatedBaseURL(url) {
             baseURL = newURL
         }
     }
 
-    // MARK: - Auth Header Helper
+    // MARK: - Request Plumbing
 
-    private func checkHTTPResponse(_ response: URLResponse) throws {
+    private func checkHTTPResponse(_ response: URLResponse, data: Data? = nil) throws {
         guard let http = response as? HTTPURLResponse else {
             throw A2AError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 409, let data,
+               let text = String(data: data, encoding: .utf8)?.lowercased(),
+               text.contains("sessions_stopped") || text.contains("kill_switch") || text.contains("kill-switch") {
+                throw A2AError.sessionsStopped
+            }
             throw A2AError.httpFailure(http.statusCode)
         }
     }
 
-    private func addAuthHeader(to request: inout URLRequest) {
-        if let authHeader = authService?.authorizationHeader {
-            request.setValue(authHeader, forHTTPHeaderField: "Authorization")
+    /// Unauthenticated GET request for a path; throws instead of crashing on a malformed base URL.
+    private func request(_ path: APIPath, query: [URLQueryItem] = []) throws -> URLRequest {
+        URLRequest(url: try path.url(base: baseURL, query: query))
+    }
+
+    /// Attaches credentials when an authenticated, non-guest session exists.
+    /// Returns false when the request goes out without credentials (guest mode, signed out, tests).
+    @discardableResult
+    private func authorize(_ request: inout URLRequest, forceRefresh: Bool = false) async throws -> Bool {
+        guard let authService, authService.isAuthenticated, !authService.isGuestMode else { return false }
+        if forceRefresh {
+            // A rejected token is refreshed best-effort; the retried request surfaces any 401.
+            try? await authService.refreshAccessToken()
+        }
+        request = try await authService.authorize(request)
+        return true
+    }
+
+    /// Sends a credentialed request. On HTTP 401 to a request that carried credentials, the token
+    /// is refreshed once (or a DPoP nonce challenge is adopted) and the request is retried once,
+    /// rebuilt by `makeRequest` so the original method, headers and body are preserved.
+    private func send(_ makeRequest: () throws -> URLRequest) async throws -> (Data, URLResponse) {
+        var request = try makeRequest()
+        let credentialed = try await authorize(&request)
+        let (data, response) = try await session.data(for: request)
+        guard credentialed, let http = response as? HTTPURLResponse, http.statusCode == 401 else {
+            return (data, response)
+        }
+
+        if authService?.handleDPoPNonceChallenge(from: http) == true {
+            var retried = try makeRequest()
+            try await authorize(&retried)
+            return try await session.data(for: retried)
+        }
+
+        var retried = try makeRequest()
+        try await authorize(&retried, forceRefresh: true)
+        return try await session.data(for: retried)
+    }
+
+    private func get(_ path: APIPath, query: [URLQueryItem] = []) async throws -> (Data, URLResponse) {
+        try await send { try self.request(path, query: query) }
+    }
+
+    /// POST with an optional JSON body. The body is re-serialized on retry from the same value.
+    private func post(_ path: APIPath, json: [String: Any]? = nil) async throws -> (Data, URLResponse) {
+        try await send {
+            var request = try self.request(path)
+            request.httpMethod = "POST"
+            if let json {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: json)
+            }
+            return request
         }
     }
 
-    private func authenticatedRequest(for url: URL) -> URLRequest {
-        var request = URLRequest(url: url)
-        addAuthHeader(to: &request)
-        return request
+    private func delete(_ path: APIPath) async throws -> (Data, URLResponse) {
+        try await send {
+            var request = try self.request(path)
+            request.httpMethod = "DELETE"
+            return request
+        }
     }
 
     // MARK: - Tenant Kill Switch
@@ -98,19 +166,19 @@ class A2AClient: ObservableObject {
 
     private func sendTenantKillSwitchRequest(enabled: Bool?) async throws -> TenantKillSwitchState {
         let isMutation = enabled != nil
-        let url = baseURL.appendingPathComponent("v1/tenants/me/kill-switch")
-        var request = authenticatedRequest(for: url)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.httpMethod = isMutation ? "POST" : "GET"
-        if let enabled {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["enabled": enabled])
-        }
-
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await send {
+                var request = try self.request(.path("v1/tenants/me/kill-switch"))
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                request.httpMethod = isMutation ? "POST" : "GET"
+                if let enabled {
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: ["enabled": enabled])
+                }
+                return request
+            }
         } catch {
             throw TenantKillSwitchError.transport(isMutation: isMutation)
         }
@@ -132,21 +200,14 @@ class A2AClient: ObservableObject {
     func connectToMonitorStream() {
         disconnectStream()
 
-        let url = baseURL.appendingPathComponent("/v1/monitor/stream")
-        var request = URLRequest(url: url)
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        addAuthHeader(to: &request)
-
         // Track if we've received at least one event (for setting isConnected)
         var hasReceivedFirstEvent = false
 
-        // Using URLSession for SSE
         let delegate = SSEDelegate(
             onEvent: { [weak self] event in
                 Task { @MainActor in
                     guard let self = self else { return }
-                    
+
                     // Set connected on first successful event
                     if !hasReceivedFirstEvent {
                         hasReceivedFirstEvent = true
@@ -154,7 +215,7 @@ class A2AClient: ObservableObject {
                         self.connectionError = nil
                         self.reconnectAttempts = 0  // Reset on successful connection
                     }
-                    
+
                     self.handleSSEEvent(event)
                 }
             },
@@ -174,26 +235,51 @@ class A2AClient: ObservableObject {
                     self.onDisconnect?()
                     self.scheduleReconnect()
                 }
+            },
+            onUnauthorized: { [weak self] in
+                Task { @MainActor in
+                    // The next reconnect must mint a fresh token before opening the stream.
+                    self?.streamRequiresRefresh = true
+                }
             }
         )
 
-        // Invalidate previous session before creating new one
-        sseSession?.invalidateAndCancel()
-        let sseConfig = URLSessionConfiguration.ephemeral
-        sseConfig.urlCache = nil
-        sseConfig.httpCookieStorage = nil
-        sseConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
-        sseSession = URLSession(configuration: sseConfig, delegate: delegate, delegateQueue: nil)
-        eventSourceTask = sseSession?.dataTask(with: request)
-        eventSourceTask?.resume()
+        // The delegate refuses redirects; credentials are attached before the task starts.
+        let streamSession = NetworkSession.make(delegate: delegate)
+        sseSession = streamSession
 
         // Don't set isConnected = true here - wait for first event
         connectionError = nil
+        streamStartTask = Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                var request = try self.request(.path("v1/monitor/stream"))
+                request.setValue(Self.eventStreamAccept, forHTTPHeaderField: "Accept")
+                request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                let forceRefresh = self.streamRequiresRefresh
+                self.streamRequiresRefresh = false
+                try await self.authorize(&request, forceRefresh: forceRefresh)
+                // A newer connect/disconnect may have run while the token refreshed.
+                guard !Task.isCancelled, self.sseSession === streamSession else { return }
+                let task = streamSession.dataTask(with: request)
+                self.eventSourceTask = task
+                task.resume()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isConnected = false
+                self.connectionError = error.localizedDescription
+                self.onError?(error)
+                self.scheduleReconnect()
+            }
+        }
     }
 
     func disconnectStream() {
         reconnectTask?.cancel()
         reconnectTask = nil
+        streamStartTask?.cancel()
+        streamStartTask = nil
         eventSourceTask?.cancel()
         eventSourceTask = nil
         sseSession?.invalidateAndCancel()
@@ -214,10 +300,8 @@ class A2AClient: ObservableObject {
             let delay = pow(2.0, Double(self.reconnectAttempts)) // Exponential backoff: 1, 2, 4, 8, 16 seconds
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                self.reconnectAttempts += 1
-                self.connectToMonitorStream()
-            }
+            self.reconnectAttempts += 1
+            self.connectToMonitorStream()
         }
     }
 
@@ -241,38 +325,26 @@ class A2AClient: ObservableObject {
     // MARK: - REST API
 
     func fetchAgents() async throws -> [Agent] {
-        let url = baseURL.appendingPathComponent("/v1/monitor/agents")
-        let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/monitor/agents"))
         return try jsonDecoder.decode([Agent].self, from: data)
     }
 
     func fetchMessages(limit: Int = 100) async throws -> [Message] {
-        var components = URLComponents(url: baseURL.appendingPathComponent("/v1/monitor/messages"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "limit", value: "\(limit)")]
-
-        let request = authenticatedRequest(for: components.url!)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/monitor/messages"), query: [URLQueryItem(name: "limit", value: "\(limit)")])
         return try jsonDecoder.decode([Message].self, from: data)
     }
 
     func fetchMessageCount() async throws -> Int {
-        let url = baseURL.appendingPathComponent("/v1/monitor/messages/count")
-        let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/monitor/messages/count"))
         let response = try jsonDecoder.decode(MessageCountResponse.self, from: data)
         return response.total
     }
 
     func searchMessages(query: String, limit: Int = 100) async throws -> [Message] {
-        var components = URLComponents(url: baseURL.appendingPathComponent("/v1/monitor/messages/search"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [
+        let (data, _) = try await get(.path("v1/monitor/messages/search"), query: [
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "limit", value: "\(limit)")
-        ]
-
-        let request = authenticatedRequest(for: components.url!)
-        let (data, _) = try await session.data(for: request)
+        ])
 
         struct SearchResponse: Codable {
             let results: [Message]
@@ -283,20 +355,11 @@ class A2AClient: ObservableObject {
     }
 
     func sendIntervention(agentId: String, message: String) async throws {
-        let url = baseURL.appendingPathComponent("/v1/monitor/intervene")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        addAuthHeader(to: &request)
-
-        let body: [String: Any] = [
+        let (_, response) = try await post(.path("v1/monitor/intervene"), json: [
             "agent_id": agentId,
             "message": message,
             "timestamp": Self.iso8601Output.string(from: Date())
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (_, response) = try await session.data(for: request)
+        ])
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw A2AError.interventionFailed
         }
@@ -305,35 +368,23 @@ class A2AClient: ObservableObject {
     // MARK: - OpenCode API
 
     func fetchOpenCodeStatus() async throws -> OpenCodeStatus {
-        let url = baseURL.appendingPathComponent("/v1/agent/status")
-        let request = authenticatedRequest(for: url)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await get(.path("v1/agent/status"))
         try checkHTTPResponse(response)
         return try jsonDecoder.decode(OpenCodeStatus.self, from: data)
     }
 
     func fetchModels() async throws -> ModelsResponse {
-        let url = baseURL.appendingPathComponent("/v1/agent/models")
-        let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/agent/models"))
         return try jsonDecoder.decode(ModelsResponse.self, from: data)
     }
 
     func fetchCodebases() async throws -> [Codebase] {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces")
-        let request = authenticatedRequest(for: url)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await get(.path("v1/agent/workspaces"))
         try checkHTTPResponse(response)
         return try jsonDecoder.decode([Codebase].self, from: data)
     }
 
     func registerCodebase(name: String, path: String, description: String?) async throws -> Codebase {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        addAuthHeader(to: &request)
-
         var body: [String: Any] = [
             "name": name,
             "path": path
@@ -341,9 +392,7 @@ class A2AClient: ObservableObject {
         if let description = description {
             body["description"] = description
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await post(.path("v1/agent/workspaces"), json: body)
 
         struct CodebaseResponse: Codable {
             let success: Bool
@@ -359,24 +408,13 @@ class A2AClient: ObservableObject {
     }
 
     func unregisterCodebase(id: String) async throws {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(id)")
-        var request = URLRequest(url: url)
-        request.httpMethod = "DELETE"
-        addAuthHeader(to: &request)
-
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await delete(.path("v1/agent/workspaces").appendingID(id))
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw A2AError.deleteFailed
         }
     }
 
     func triggerAgent(codebaseId: String, prompt: String, agent: String = "build", model: String? = nil) async throws -> TriggerResponse {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/trigger")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        addAuthHeader(to: &request)
-
         var body: [String: Any] = [
             "prompt": prompt,
             "agent": agent
@@ -384,59 +422,31 @@ class A2AClient: ObservableObject {
         if let model = model, !model.isEmpty {
             body["model"] = model
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await post(.path("v1/agent/workspaces").appendingID(codebaseId).appending("trigger"), json: body)
         try checkHTTPResponse(response)
         return try jsonDecoder.decode(TriggerResponse.self, from: data)
     }
 
     func interruptAgent(codebaseId: String) async throws {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/interrupt")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        addAuthHeader(to: &request)
-
-        let (_, _) = try await session.data(for: request)
+        _ = try await post(.path("v1/agent/workspaces").appendingID(codebaseId).appending("interrupt"))
     }
 
     func stopAgent(codebaseId: String) async throws {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/stop")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        addAuthHeader(to: &request)
-
-        let (_, _) = try await session.data(for: request)
+        _ = try await post(.path("v1/agent/workspaces").appendingID(codebaseId).appending("stop"))
     }
 
     func startWatchMode(codebaseId: String, interval: Int = 5) async throws {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/watch/start")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        addAuthHeader(to: &request)
-
-        let body: [String: Any] = ["interval": interval]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (_, _) = try await session.data(for: request)
+        _ = try await post(.path("v1/agent/workspaces").appendingID(codebaseId).appending("watch/start"), json: ["interval": interval])
     }
 
     func stopWatchMode(codebaseId: String) async throws {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/watch/stop")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        addAuthHeader(to: &request)
-
-        let (_, _) = try await session.data(for: request)
+        _ = try await post(.path("v1/agent/workspaces").appendingID(codebaseId).appending("watch/stop"))
     }
 
     // MARK: - Task API
 
     func fetchSessions(codebaseId: String) async throws -> [SessionSummary] {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/sessions")
-        let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/agent/workspaces").appendingID(codebaseId).appending("sessions"))
 
         struct SessionsResponse: Codable {
             let sessions: [SessionSummary]
@@ -447,14 +457,8 @@ class A2AClient: ObservableObject {
     }
 
     func fetchSessionMessages(codebaseId: String, sessionId: String, limit: Int = 100) async throws -> [SessionMessage] {
-        var components = URLComponents(
-            url: baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/sessions/\(sessionId)/messages"),
-            resolvingAgainstBaseURL: false
-        )!
-        components.queryItems = [URLQueryItem(name: "limit", value: "\(limit)")]
-
-        let request = authenticatedRequest(for: components.url!)
-        let (data, _) = try await session.data(for: request)
+        let path = APIPath.path("v1/agent/workspaces").appendingID(codebaseId).appending("sessions").appendingID(sessionId).appending("messages")
+        let (data, _) = try await get(path, query: [URLQueryItem(name: "limit", value: "\(limit)")])
 
         struct MessagesResponse: Codable {
             let messages: [SessionMessage]
@@ -494,12 +498,6 @@ class A2AClient: ObservableObject {
         agent: String = "build",
         model: String? = nil
     ) async throws -> ResumeSessionResponse {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/sessions/\(sessionId)/resume")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        addAuthHeader(to: &request)
-
         var body: [String: Any] = [
             "prompt": prompt ?? NSNull(),
             "agent": agent,
@@ -507,9 +505,8 @@ class A2AClient: ObservableObject {
         if let model {
             body["model"] = model
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await session.data(for: request)
+        let path = APIPath.path("v1/agent/workspaces").appendingID(codebaseId).appending("sessions").appendingID(sessionId).appending("resume")
+        let (data, response) = try await post(path, json: body)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw A2AError.invalidResponse
         }
@@ -519,7 +516,7 @@ class A2AClient: ObservableObject {
             return decoded
         }
 
-        // Fallback for unexpected shapes.
+        // Secondary path for unexpected shapes.
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let success = obj["success"] as? Bool {
             return ResumeSessionResponse(
@@ -537,10 +534,8 @@ class A2AClient: ObservableObject {
     }
 
     func fetchTasks() async throws -> [AgentTask] {
-        let url = baseURL.appendingPathComponent("/v1/agent/tasks")
-        let request = authenticatedRequest(for: url)
-        let (data, response) = try await session.data(for: request)
-        try checkHTTPResponse(response)
+        let (data, response) = try await get(.path("v1/agent/tasks"))
+        try checkHTTPResponse(response, data: data)
         return try jsonDecoder.decode([AgentTask].self, from: data)
     }
 
@@ -548,12 +543,21 @@ class A2AClient: ObservableObject {
     func followTask(workspace: String, taskID: String, update: ([String]) -> Void) async throws {
         guard !workspace.isEmpty, workspace != ".", workspace != "..",
               !workspace.contains("/"), !workspace.contains("\\") else { throw A2AError.invalidResponse }
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(workspace)/events")
-        var request = authenticatedRequest(for: url)
-        guard request.value(forHTTPHeaderField: "Authorization") != nil else { throw A2AError.invalidResponse }
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let path = APIPath.path("v1/agent/workspaces").appendingID(workspace).appending("events")
+        var request = try self.request(path)
+        guard try await authorize(&request) else { throw A2AError.invalidResponse }
+        request.setValue(Self.eventStreamAccept, forHTTPHeaderField: "Accept")
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        let (bytes, response) = try await session.bytes(for: request)
+        var (bytes, response) = try await session.bytes(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+            // Token rejected mid-session: refresh once and re-open the stream.
+            bytes.task.cancel()
+            var retried = try self.request(path)
+            guard try await authorize(&retried, forceRefresh: true) else { throw A2AError.invalidResponse }
+            retried.setValue(Self.eventStreamAccept, forHTTPHeaderField: "Accept")
+            retried.cachePolicy = .reloadIgnoringLocalCacheData
+            (bytes, response) = try await session.bytes(for: retried)
+        }
         defer { bytes.task.cancel() }
         try checkHTTPResponse(response)
         guard response.mimeType == "text/event-stream" else { throw A2AError.invalidResponse }
@@ -567,20 +571,12 @@ class A2AClient: ObservableObject {
     }
 
     func fetchTask(taskId: String) async throws -> AgentTask {
-        let url = baseURL.appendingPathComponent("/v1/agent/tasks/\(taskId)")
-        let request = authenticatedRequest(for: url)
-        let (data, response) = try await session.data(for: request)
-        try checkHTTPResponse(response)
+        let (data, response) = try await get(.path("v1/agent/tasks").appendingID(taskId))
+        try checkHTTPResponse(response, data: data)
         return try jsonDecoder.decode(AgentTask.self, from: data)
     }
 
     func createTask(codebaseId: String, title: String, description: String, priority: TaskPriority, context: String?, agentType: String = "build", targetWorkerId: String? = nil, model: String? = nil, targetAgentName: String? = nil, resumeSessionId: String? = nil, contextId: String? = nil) async throws -> AgentTask {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/tasks")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        addAuthHeader(to: &request)
-
         var body: [String: Any] = [
             "title": title,
             "prompt": description,
@@ -597,10 +593,9 @@ class A2AClient: ObservableObject {
         if let targetAgentName, !targetAgentName.isEmpty { metadata["target_agent_name"] = targetAgentName; body["metadata"] = metadata }
         if let resumeSessionId, !resumeSessionId.isEmpty { metadata["resume_session_id"] = resumeSessionId; body["metadata"] = metadata }
         if let contextId, !contextId.isEmpty { metadata["context_id"] = contextId; body["metadata"] = metadata }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
-        try checkHTTPResponse(response)
+        let (data, response) = try await post(.path("v1/agent/workspaces").appendingID(codebaseId).appending("tasks"), json: body)
+        try checkHTTPResponse(response, data: data)
         struct TaskResponse: Decodable {
             let task: AgentTask
         }
@@ -608,34 +603,36 @@ class A2AClient: ObservableObject {
     }
 
     func cancelTask(taskId: String) async throws {
-        let url = baseURL.appendingPathComponent("/v1/agent/tasks/\(taskId)/cancel")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        addAuthHeader(to: &request)
-
-        let (_, response) = try await session.data(for: request)
-        try checkHTTPResponse(response)
+        let (data, response) = try await post(.path("v1/agent/tasks").appendingID(taskId).appending("cancel"))
+        try checkHTTPResponse(response, data: data)
     }
 
     // MARK: - OpenCode Events SSE (Agent Output Streaming)
 
+    /// Opens the workspace event stream once credentials are attached. Returns nil: the data task
+    /// only exists after the asynchronous authorization step, so cancel with
+    /// `disconnectAgentEvents()` instead.
     func connectToAgentEvents(codebaseId: String, onEvent: @escaping (AgentEvent) -> Void) -> URLSessionDataTask? {
         agentEventsSession?.invalidateAndCancel()
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/events")
-        var request = URLRequest(url: url)
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        addAuthHeader(to: &request)
-
+        agentEventsSession = nil
         let delegate = AgentEventSSEDelegate(onEvent: onEvent)
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        let sseSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-        self.agentEventsSession = sseSession
-        let task = sseSession.dataTask(with: request)
-        task.resume()
-        return task
+        let eventsSession = NetworkSession.make(delegate: delegate)
+        agentEventsSession = eventsSession
+        Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                var request = try self.request(.path("v1/agent/workspaces").appendingID(codebaseId).appending("events"))
+                request.setValue(Self.eventStreamAccept, forHTTPHeaderField: "Accept")
+                request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                try await self.authorize(&request)
+                guard !Task.isCancelled, self.agentEventsSession === eventsSession else { return }
+                eventsSession.dataTask(with: request).resume()
+            } catch {
+                self.agentEventsSession?.invalidateAndCancel()
+                self.agentEventsSession = nil
+            }
+        }
+        return nil
     }
 
     func disconnectAgentEvents() {
@@ -644,11 +641,7 @@ class A2AClient: ObservableObject {
     }
 
     func fetchSessionMessages(codebaseId: String, limit: Int = 50) async throws -> [SessionMessage] {
-        var components = URLComponents(url: baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/messages"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "limit", value: "\(limit)")]
-
-        let request = authenticatedRequest(for: components.url!)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/agent/workspaces").appendingID(codebaseId).appending("messages"), query: [URLQueryItem(name: "limit", value: "\(limit)")])
 
         struct MessagesResponse: Codable {
             let messages: [SessionMessage]
@@ -665,45 +658,28 @@ class A2AClient: ObservableObject {
     }
 
     func fetchAgentStatus(codebaseId: String) async throws -> AgentStatusResponse {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/status")
-        let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/agent/workspaces").appendingID(codebaseId).appending("status"))
         return try jsonDecoder.decode(AgentStatusResponse.self, from: data)
     }
 
     func sendAgentMessage(codebaseId: String, message: String, agent: String? = nil) async throws -> TriggerResponse {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/message")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        addAuthHeader(to: &request)
-
         var body: [String: Any] = ["message": message]
         if let agent = agent {
             body["agent"] = agent
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, _) = try await session.data(for: request)
+        let (data, response) = try await post(.path("v1/agent/workspaces").appendingID(codebaseId).appending("message"), json: body)
+        try checkHTTPResponse(response, data: data)
         return try jsonDecoder.decode(TriggerResponse.self, from: data)
     }
 
     // MARK: - Worker API
 
     func fetchWorkers() async throws -> [Worker] {
-        let url = baseURL.appendingPathComponent("/v1/agent/workers")
-        let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/agent/workers"))
         return try jsonDecoder.decode([Worker].self, from: data)
     }
 
     func registerWorker(workerId: String, name: String, capabilities: [String], hostname: String?) async throws -> Worker {
-        let url = baseURL.appendingPathComponent("/v1/agent/workers/register")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        addAuthHeader(to: &request)
-
         var body: [String: Any] = [
             "worker_id": workerId,
             "name": name,
@@ -712,9 +688,7 @@ class A2AClient: ObservableObject {
         if let hostname = hostname {
             body["hostname"] = hostname
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await post(.path("v1/agent/workers/register"), json: body)
 
         struct WorkerResponse: Codable {
             let success: Bool
@@ -726,31 +700,19 @@ class A2AClient: ObservableObject {
     }
 
     func unregisterWorker(workerId: String) async throws {
-        let url = baseURL.appendingPathComponent("/v1/agent/workers/\(workerId)/unregister")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        addAuthHeader(to: &request)
-
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await post(.path("v1/agent/workers").appendingID(workerId).appending("unregister"))
         try checkHTTPResponse(response)
     }
 
     func workerHeartbeat(workerId: String) async throws {
-        let url = baseURL.appendingPathComponent("/v1/agent/workers/\(workerId)/heartbeat")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        addAuthHeader(to: &request)
-
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await post(.path("v1/agent/workers").appendingID(workerId).appending("heartbeat"))
         try checkHTTPResponse(response)
     }
 
     // MARK: - Watch Mode Status
 
     func fetchWatchStatus(codebaseId: String) async throws -> WatchStatus {
-        let url = baseURL.appendingPathComponent("/v1/agent/workspaces/\(codebaseId)/watch/status")
-        let request = authenticatedRequest(for: url)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await get(.path("v1/agent/workspaces").appendingID(codebaseId).appending("watch/status"))
         try checkHTTPResponse(response)
         return try jsonDecoder.decode(WatchStatus.self, from: data)
     }
@@ -758,9 +720,7 @@ class A2AClient: ObservableObject {
     // MARK: - Monitor Stats
 
     func fetchStats() async throws -> ServerStats {
-        let url = baseURL.appendingPathComponent("/v1/monitor/stats")
-        let request = authenticatedRequest(for: url)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await get(.path("v1/monitor/stats"))
         try checkHTTPResponse(response)
         return try jsonDecoder.decode(ServerStats.self, from: data)
     }
@@ -768,29 +728,21 @@ class A2AClient: ObservableObject {
     // MARK: - APNs Push Device Registration
 
     func registerAPNsDeviceToken(_ tokenHex: String, bundleId: String = "com.a2a.monitor", sandbox: Bool = false) async {
-        let endpoints = [
-            baseURL.appendingPathComponent("/v1/notifications/apns/register"),
-            baseURL.appendingPathComponent("/v1/auth/device-token")
-        ]
         let payload: [String: Any] = [
             "device_token": tokenHex,
             "platform": "ios",
             "bundle_id": bundleId,
             "sandbox": sandbox
         ]
-        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        guard JSONSerialization.isValidJSONObject(payload) else { return }
 
-        for endpoint in endpoints {
-            var request = URLRequest(url: endpoint)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            addAuthHeader(to: &request)
-            request.httpBody = body
-            if let (_, response) = try? await session.data(for: request),
-               let http = response as? HTTPURLResponse,
-               (200..<300).contains(http.statusCode) {
-                return
+        for path in [APIPath.path("v1/notifications/apns/register"), .path("v1/auth/device-token")] {
+            guard let (_, response) = try? await post(path, json: payload),
+                  let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else {
+                continue
             }
+            return
         }
     }
 
@@ -802,7 +754,6 @@ class A2AClient: ObservableObject {
 
     /// List codetether-agent runtime sessions, optionally filtered by project.
     func fetchRuntimeSessions(projectId: String? = nil, limit: Int = 50, offset: Int = 0) async throws -> RuntimeSessionsResponse {
-        var components = URLComponents(url: baseURL.appendingPathComponent("/v1/agent/runtime/sessions"), resolvingAgainstBaseURL: false)!
         var items = [
             URLQueryItem(name: "limit", value: "\(limit)"),
             URLQueryItem(name: "offset", value: "\(offset)")
@@ -810,36 +761,24 @@ class A2AClient: ObservableObject {
         if let projectId, !projectId.isEmpty {
             items.append(URLQueryItem(name: "project_id", value: projectId))
         }
-        components.queryItems = items
-
-        let request = authenticatedRequest(for: components.url!)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await get(.path("v1/agent/runtime/sessions"), query: items)
         try checkHTTPResponse(response)
         return try jsonDecoder.decode(RuntimeSessionsResponse.self, from: data)
     }
 
     /// Fetch a single runtime session's metadata.
     func fetchRuntimeSession(sessionId: String) async throws -> RuntimeSession {
-        let url = baseURL.appendingPathComponent("/v1/agent/runtime/sessions/\(sessionId)")
-        let request = authenticatedRequest(for: url)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await get(.path("v1/agent/runtime/sessions").appendingID(sessionId))
         try checkHTTPResponse(response)
         return try jsonDecoder.decode(RuntimeSessionResponse.self, from: data).session
     }
 
     /// Fetch the message/turn history for a runtime session.
     func fetchRuntimeSessionMessages(sessionId: String, limit: Int = 50, offset: Int = 0) async throws -> [RuntimeSessionMessage] {
-        var components = URLComponents(
-            url: baseURL.appendingPathComponent("/v1/agent/runtime/sessions/\(sessionId)/messages"),
-            resolvingAgainstBaseURL: false
-        )!
-        components.queryItems = [
+        let (data, response) = try await get(.path("v1/agent/runtime/sessions").appendingID(sessionId).appending("messages"), query: [
             URLQueryItem(name: "limit", value: "\(limit)"),
             URLQueryItem(name: "offset", value: "\(offset)")
-        ]
-
-        let request = authenticatedRequest(for: components.url!)
-        let (data, response) = try await session.data(for: request)
+        ])
         try checkHTTPResponse(response)
         return try jsonDecoder.decode(RuntimeSessionMessagesResponse.self, from: data).messages
     }
@@ -848,7 +787,6 @@ class A2AClient: ObservableObject {
     /// harvester annotations. `onlineOnly` and `excludeOfflineHours` mirror the
     /// server-side filters.
     func fetchAgentWorkers(search: String? = nil, onlineOnly: Bool = false, excludeOfflineHours: Int? = 24) async throws -> [AgentWorker] {
-        var components = URLComponents(url: baseURL.appendingPathComponent("/v1/agent/workers"), resolvingAgainstBaseURL: false)!
         var items: [URLQueryItem] = []
         if let search, !search.isEmpty {
             items.append(URLQueryItem(name: "search", value: search))
@@ -859,52 +797,36 @@ class A2AClient: ObservableObject {
         if let excludeOfflineHours {
             items.append(URLQueryItem(name: "exclude_offline_hours", value: "\(excludeOfflineHours)"))
         }
-        if !items.isEmpty { components.queryItems = items }
-
-        let request = authenticatedRequest(for: components.url!)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await get(.path("v1/agent/workers"), query: items)
         try checkHTTPResponse(response)
         return try jsonDecoder.decode([AgentWorker].self, from: data)
     }
 
     /// Fetch a single worker's detailed record.
     func fetchAgentWorker(workerId: String) async throws -> AgentWorker {
-        let url = baseURL.appendingPathComponent("/v1/agent/workers/\(workerId)")
-        let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/agent/workers").appendingID(workerId))
         return try jsonDecoder.decode(AgentWorker.self, from: data)
     }
 
     /// List the agent definitions a specific worker supports.
     func fetchWorkerAgents(workerId: String) async throws -> [WorkerAgentDefinition] {
-        let url = baseURL.appendingPathComponent("/v1/agent/workers/\(workerId)/agents")
-        let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/agent/workers").appendingID(workerId).appending("agents"))
         return try jsonDecoder.decode([WorkerAgentDefinition].self, from: data)
     }
 
     /// List reusable worker provisioning profiles (builtins + user-owned).
     func fetchWorkerProfiles(builtinOnly: Bool = false) async throws -> [WorkerProfile] {
-        var components = URLComponents(url: baseURL.appendingPathComponent("/v1/agent/worker-profiles"), resolvingAgainstBaseURL: false)!
-        if builtinOnly {
-            components.queryItems = [URLQueryItem(name: "builtin_only", value: "true")]
-        }
-        let request = authenticatedRequest(for: components.url!)
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await get(.path("v1/agent/worker-profiles"), query: builtinOnly ? [URLQueryItem(name: "builtin_only", value: "true")] : [])
         return try jsonDecoder.decode([WorkerProfile].self, from: data)
     }
 
     // MARK: - Export
 
     func exportMessagesJSON(limit: Int = 10000, allMessages: Bool = false) async throws -> Data {
-        var components = URLComponents(url: baseURL.appendingPathComponent("/v1/monitor/export/json"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [
+        let (data, response) = try await get(.path("v1/monitor/export/json"), query: [
             URLQueryItem(name: "limit", value: "\(limit)"),
             URLQueryItem(name: "all_messages", value: allMessages ? "true" : "false")
-        ]
-
-        let request = authenticatedRequest(for: components.url!)
-        let (data, response) = try await session.data(for: request)
+        ])
         try checkHTTPResponse(response)
         return data
     }
@@ -918,20 +840,49 @@ struct SSEEvent {
     var id: String?
 }
 
+/// Monitor stream delegate. Refuses redirects (credentials never leave the configured host) and
+/// reports a 401 before the server closes the stream so the client can refresh before reconnecting.
 class SSEDelegate: NSObject, URLSessionDataDelegate {
     private var onEvent: (SSEEvent) -> Void
     private var onError: ((Error) -> Void)?
     private var onComplete: (() -> Void)?
+    private var onUnauthorized: (() -> Void)?
     private var buffer = ""
+    private var reportedUnauthorized = false
 
     init(
         onEvent: @escaping (SSEEvent) -> Void,
         onError: ((Error) -> Void)? = nil,
-        onComplete: (() -> Void)? = nil
+        onComplete: (() -> Void)? = nil,
+        onUnauthorized: (() -> Void)? = nil
     ) {
         self.onEvent = onEvent
         self.onError = onError
         self.onComplete = onComplete
+        self.onUnauthorized = onUnauthorized
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if let http = response as? HTTPURLResponse, http.statusCode == 401, !reportedUnauthorized {
+            reportedUnauthorized = true
+            onUnauthorized?()
+        }
+        completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -992,6 +943,8 @@ enum A2AError: LocalizedError {
     case deleteFailed
     case connectionFailed
     case invalidResponse
+    case invalidBaseURL
+    case sessionsStopped
     case httpFailure(Int)
 
     var errorDescription: String? {
@@ -1000,6 +953,8 @@ enum A2AError: LocalizedError {
         case .deleteFailed: return "Failed to delete resource"
         case .connectionFailed: return "Failed to connect to server"
         case .invalidResponse: return "Invalid response from server"
+        case .invalidBaseURL: return "The configured server address cannot be used. Check it in Settings."
+        case .sessionsStopped: return "New sessions are blocked by the tenant kill switch. Allow new sessions in Tenant Sessions before retrying."
         case .httpFailure(let status):
             switch status {
             case 401: return "Your sign-in has expired. Sign in again to reconnect."

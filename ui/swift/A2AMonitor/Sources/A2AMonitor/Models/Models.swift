@@ -246,11 +246,15 @@ struct AgentTask: Identifiable, Codable, Hashable {
     var description: String
     var status: TaskStatus
     var priority: TaskPriority
+    var effectiveStatus: TaskStatus {
+        let hasError = !(error?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        return status == .completed && hasError ? .failed : status
+    }
     var nextStep: String {
-        if status == .failed || error?.isEmpty == false { return "Review failure" }
+        if effectiveStatus == .failed || error?.isEmpty == false { return "Review failure" }
         if result?.isEmpty == false { return "Read result" }
-        if status == .working { return "Follow progress" }
-        if status == .pending { return "Awaiting start" }
+        if effectiveStatus == .working { return "Follow progress" }
+        if effectiveStatus == .pending { return "Awaiting start" }
         return "View details"
     }
     var codebaseId: String?
