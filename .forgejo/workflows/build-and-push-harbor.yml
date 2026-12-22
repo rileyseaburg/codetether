@@ -11,6 +11,7 @@ concurrency:
 
 env:
   DOCKER_HOST: tcp://127.0.0.1:2375
+  DOCKER_CONFIG: /tmp/.docker
   REGISTRY: registry.quantum-forge.net
   IMAGE: cluster-ci-cache/a2a-server-mcp
 
