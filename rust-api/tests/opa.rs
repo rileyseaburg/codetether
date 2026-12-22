@@ -3476,21 +3476,26 @@ fn exercise_mcp_dispatch(opa: &Opa) {
     }
     let discovery = Discovery { name: "private-discovery".into(), version: "test".into(), capabilities: Object::new(), instructions: None };
     let roles = RoleConfig::default();
-    for (role, scopes, method, status) in [
-        ("viewer", None, "server/discover", 200),
-        ("viewer", None, "tools/list", 200),
-        ("viewer", None, "tools/call", 403),
-        ("admin", Some("mcp:read"), "tools/call", 403),
-        ("admin", Some("mcp:read"), "tools/list", 200),
-        ("admin", Some("mcp:write"), "tools/call", 200),
-        ("admin", Some("tasks:read"), "server/discover", 403),
-        ("viewer", None, "missing/method", 404),
+    for (source, role, scopes, method, status) in [
+        ("keycloak", "viewer", None, "server/discover", 403),
+        ("keycloak", "viewer", None, "tools/list", 403),
+        ("keycloak", "viewer", Some("mcp:read"), "server/discover", 200),
+        ("keycloak", "viewer", Some("mcp:read"), "tools/list", 200),
+        ("keycloak", "viewer", Some("mcp:write"), "tools/call", 403),
+        ("spiffe", "viewer", None, "server/discover", 200),
+        ("spiffe", "viewer", None, "tools/list", 200),
+        ("spiffe", "viewer", None, "tools/call", 403),
+        ("api_key", "admin", Some("mcp:read"), "tools/call", 403),
+        ("api_key", "admin", Some("mcp:read"), "tools/list", 200),
+        ("api_key", "admin", Some("mcp:write"), "tools/call", 200),
+        ("api_key", "admin", Some("tasks:read"), "server/discover", 403),
+        ("keycloak", "viewer", None, "missing/method", 404),
     ] {
         let mut user = Object::from([
             ("user_id".into(), Value::String("verified-user".into())),
             ("tenant_id".into(), Value::String("verified-tenant".into())),
             ("roles".into(), Value::Array(vec![Value::String(role.into())])),
-            ("auth_source".into(), Value::String(if scopes.is_some() { "api_key" } else { "keycloak" }.into())),
+            ("auth_source".into(), Value::String(source.into())),
         ]);
         if let Some(scope) = scopes { user.insert("scopes".into(), Value::Array(vec![Value::String(scope.into())])); }
         let identity = Identity(Ok(user), Cell::new(0));
@@ -3503,7 +3508,7 @@ fn exercise_mcp_dispatch(opa: &Opa) {
             assert_eq!(context["user_id"], Value::String("verified-user".into()));
             Ok(Object::from([("resultType".into(), Value::String("complete".into()))]))
         });
-        assert_eq!(response.status, status, "{role} {scopes:?} {method}");
+        assert_eq!(response.status, status, "{source} {role} {scopes:?} {method}");
         assert_eq!(called.get(), status == 200 && method != "server/discover");
         assert_eq!(identity.1.get(), 1);
         if status != 200 { assert!(!String::from_utf8(response.body).unwrap().contains("private-discovery")); }
